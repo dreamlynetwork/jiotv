@@ -1,5 +1,3 @@
-import net from "node:net";
-
 function isPrivateOrReservedIpv4(ip: string): boolean {
   const parts = ip.split(".").map(Number);
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
@@ -13,14 +11,24 @@ function isPrivateOrReservedIpv4(ip: string): boolean {
   return false;
 }
 
+function isIpv4Literal(host: string): boolean {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
+  return host.split(".").every((p) => Number(p) >= 0 && Number(p) <= 255);
+}
+
 function isPrivateOrReservedIp(ip: string): boolean {
   const clean = ip.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase();
-  if (net.isIPv4(clean)) return isPrivateOrReservedIpv4(clean);
-  if (net.isIPv6(clean)) {
-    if (clean === "::" || clean === "::1") return true;
-    if (clean.startsWith("::ffff:")) {
-      const v4 = clean.slice(7);
-      if (net.isIPv4(v4)) return isPrivateOrReservedIpv4(v4);
+  if (isIpv4Literal(clean)) return isPrivateOrReservedIpv4(clean);
+  if (clean.includes(":")) {
+    if (clean === "::" || clean === "::1" || /^0+(:0+){6}:0*[01]$/.test(clean)) return true;
+    const mappedV4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(clean);
+    if (mappedV4) return isPrivateOrReservedIpv4(mappedV4[1]);
+    // WHATWG URL normalizes ::ffff:127.0.0.1 to ::ffff:7f00:1
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(clean);
+    if (mappedHex) {
+      const hi = parseInt(mappedHex[1], 16);
+      const lo = parseInt(mappedHex[2], 16);
+      return isPrivateOrReservedIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
     }
     if (/^(fc|fd|fe[89ab])[0-9a-f]/i.test(clean)) return true; // ULA / link-local
     return false;

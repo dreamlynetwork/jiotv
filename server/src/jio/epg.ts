@@ -1,22 +1,6 @@
 import { jio } from "../config";
-
-export interface EpgProgram {
-  title: string;
-  description: string;
-  startMs: number;
-  stopMs: number;
-  // Catch-up identifiers (from the native Jio EPG) — needed to resolve a past show's VOD stream.
-  srno?: string;
-  showId?: string;
-  showtime?: string;
-  catchup?: boolean;
-  /** Episode poster URL (Jio `episodePoster`), when the EPG has one. */
-  poster?: string;
-  /** Episode number (Jio `episode_num`, only when > 0). */
-  episodeNum?: number;
-  /** Parental rating (Jio `pcr`, e.g. "U", "UA"). */
-  rating?: string;
-}
+import type { EpgProgram } from "./extraCatalog";
+export type { EpgProgram };
 
 const POSTER_BASE = "https://jiotv.catchup.cdn.jio.com/dare_images/shows/";
 

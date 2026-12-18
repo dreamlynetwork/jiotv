@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import shaka from "shaka-player/dist/shaka-player.compiled";
 import Hls from "hls.js";
-import { api, type Channel, type EpgProgram } from "./api";
+import { api, apiUrl, type Channel, type EpgProgram, type PlaybackSource } from "./api";
 import { loadChannels, cardFor, cardLanguages, feedFor, pushRecent, setPrefFeedLang, type Card } from "./channels";
 import { useLangFilter } from "./lang";
 import { DateTabs, daysFromPrograms, sameDay } from "./dates";
@@ -57,21 +57,34 @@ export function WatchPage() {
   };
   const goLive = () => { setCid(id); setCatchTitle(null); setPlayingStart(null); };
 
+  const currentChannelIndex = useMemo(() => list.findIndex((c) => c === card), [list, card]);
+  const prevChannel = useCallback(() => {
+    if (list.length <= 1) return;
+    const idx = currentChannelIndex >= 0 ? currentChannelIndex : 0;
+    open(list[(idx - 1 + list.length) % list.length]);
+  }, [list, currentChannelIndex, open]);
+  const nextChannel = useCallback(() => {
+    if (list.length <= 1) return;
+    const idx = currentChannelIndex >= 0 ? currentChannelIndex : 0;
+    open(list[(idx + 1) % list.length]);
+  }, [list, currentChannelIndex, open]);
+
   // Remote-style keys: ↑/↓ or PgUp/PgDn change channel, digits jump to a channel number.
   const [digits, setDigits] = useState("");
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (typing(e) || !list.length) return;
-      const step = e.key === "ArrowUp" || e.key === "PageUp" ? -1 : e.key === "ArrowDown" || e.key === "PageDown" ? 1 : 0;
-      if (step) {
+      if (e.key === "ArrowUp" || e.key === "PageUp") {
         e.preventDefault();
-        const i = list.findIndex((c) => c === card);
-        open(list[(i + step + list.length) % list.length]);
+        prevChannel();
+      } else if (e.key === "ArrowDown" || e.key === "PageDown") {
+        e.preventDefault();
+        nextChannel();
       } else if (/^[0-9]$/.test(e.key)) setDigits((d) => (d + e.key).slice(-4));
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [list, card, open]);
+  }, [list.length, prevChannel, nextChannel]);
   useEffect(() => {
     if (!digits) return;
     const t = window.setTimeout(() => {
@@ -92,20 +105,25 @@ export function WatchPage() {
       <button className="btn-ghost btn-sm mb-4" onClick={() => nav("/channels")}>← Channels</button>
       <div className="grid lg:grid-cols-[1fr_360px] gap-6 items-start">
         <div className="min-w-0">
-          <PlayerBox cid={cid} title={catchTitle ? `${name} · ${catchTitle}` : name} badge={digits} />
+          <PlayerBox
+            cid={cid}
+            title={catchTitle ? `${name} · ${catchTitle}` : name}
+            badge={digits}
+            prevChannel={list.length > 1 ? prevChannel : undefined}
+            nextChannel={list.length > 1 ? nextChannel : undefined}
+          />
           <div className="card mt-4">
-            {/* Live channel identity: logo, channel name, channel ID, number, language & group */}
+            {/* Live channel identity: logo, channel name, and Ch number */}
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <ChannelLogo src={channelObj?.logoUrl} name={name} className="h-12 w-12" />
                 <div className="min-w-0">
                   <h3 className="truncate leading-snug">{name}</h3>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-subtle mt-0.5 tabular-nums">
-                    <span className="font-mono">ID {id}</span>
-                    {card?.channelNumber ? <><span>·</span><span>Ch {card.channelNumber}</span></> : null}
-                    {channelObj?.language ? <><span>·</span><span>{channelObj.language}</span></> : null}
-                    {channelObj?.group ? <><span>·</span><span>{channelObj.group}</span></> : null}
-                  </div>
+                  {(channelObj?.channelNumber || card?.channelNumber) ? (
+                    <div className="text-xs text-subtle mt-0.5 tabular-nums">
+                      Ch {channelObj?.channelNumber || card?.channelNumber}
+                    </div>
+                  ) : null}
                 </div>
               </div>
               <div className="flex gap-2 shrink-0">
@@ -200,7 +218,7 @@ export function WatchPage() {
               )}
             </div>
 
-            <p className="text-subtle text-xs mt-4 hidden md:block">Keys: ↑/↓ channel · type a number · Space pause · ←/→ 10 s · F fullscreen · M mute · P picture-in-picture</p>
+            <p className="text-subtle text-xs mt-4 hidden md:block">Keys: ↑/↓ channel · type a number · Space pause · ←/→ 10 s · Z zoom · F fullscreen · M mute · P picture-in-picture</p>
           </div>
         </div>
 
@@ -232,11 +250,14 @@ function ChannelList({ list, active, onPick }: { list: Card[]; active?: Card; on
             <button key={c.id} ref={on ? activeRef : undefined} onClick={() => onPick(c)}
               style={on ? { background: "var(--accent-soft)" } : undefined}
               className="w-full text-left px-3 py-2 flex items-center gap-3 border-b border-border last:border-0 hover:bg-surface-hover">
-              <span className={`w-10 shrink-0 text-xs tabular-nums ${on ? "text-accent font-medium" : "text-subtle"}`}>{c.channelNumber || c.id}</span>
               <ChannelLogo src={c.logoUrl} name={c.name} className="h-8 w-8" />
               <div className="min-w-0 flex-1">
                 <div className="text-sm truncate">{c.name}</div>
-                <div className="text-[11px] text-subtle tabular-nums">ID {c.id}</div>
+                {c.channelNumber > 0 && (
+                  <div className={`text-[11px] tabular-nums ${on ? "text-accent font-medium" : "text-subtle"}`}>
+                    Ch {c.channelNumber}
+                  </div>
+                )}
               </div>
             </button>
           );
@@ -329,12 +350,59 @@ function langName(code: string): string {
 
 /* ── embedded 16:9 player with custom controls ─────────────────────────── */
 interface QualityOpt { label: string; height: number | "auto"; }
+const zoomModes = ["fill", "cover", "contain"] as const;
+type ZoomMode = (typeof zoomModes)[number];
+const ZOOM_CLASS: Record<ZoomMode, string> = {
+  fill: "object-fill",
+  cover: "object-cover",
+  contain: "object-contain",
+};
+function readZoomMode(): ZoomMode {
+  try {
+    const v = localStorage.getItem("zoomMode");
+    if (v && (zoomModes as readonly string[]).includes(v)) return v as ZoomMode;
+  } catch {}
+  return "contain";
+}
 
-function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: string }) {
+type LockableOrientation = ScreenOrientation & {
+  lock?: (orientation: "landscape" | "landscape-primary" | "landscape-secondary" | "portrait" | "any") => Promise<void>;
+  unlock?: () => void;
+};
+
+function lockLandscapeOrientation(): void {
+  try {
+    const orient = screen.orientation as LockableOrientation | undefined;
+    orient?.lock?.("landscape")?.catch(() => {});
+  } catch {}
+}
+
+function unlockOrientation(): void {
+  try {
+    const orient = screen.orientation as LockableOrientation | undefined;
+    orient?.unlock?.();
+  } catch {}
+}
+
+function PlayerBox({
+  cid,
+  title,
+  badge,
+  prevChannel,
+  nextChannel,
+}: {
+  cid: string;
+  title: string;
+  badge?: string;
+  prevChannel?: () => void;
+  nextChannel?: () => void;
+}) {
   const boxRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const engineRef = useRef<{ kind: "shaka" | "hls" | "native"; inst: any } | null>(null);
   const hideTimer = useRef<number | undefined>(undefined);
+  const playTokenRef = useRef(0);
+  const backupSourcesRef = useRef<PlaybackSource[]>([]);
 
   const [error, setError] = useState<string | null>(null);
   const [notEntitled, setNotEntitled] = useState(false);
@@ -344,6 +412,10 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
   const [volume, setVolume] = useState(1);
   const [controls, setControls] = useState(true);
   const [menu, setMenu] = useState(false);
+  const [zoomMode, setZoomMode] = useState<ZoomMode>(readZoomMode);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [currentBackupSources, setCurrentBackupSources] = useState<PlaybackSource[]>([]);
+  const [currentBackupIndex, setCurrentBackupIndex] = useState(0);
   const [audioLangs, setAudioLangs] = useState<string[]>([]);
   const [curLang, setCurLang] = useState("");
   const [qualities, setQualities] = useState<QualityOpt[]>([]);
@@ -361,125 +433,245 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
   // of many HD channels stops at 360p. If it fails, this channel drops back to the plain stream.
   const [hdFailed, setHdFailed] = useState<string | null>(null);
 
+  const teardownEngine = useCallback(() => {
+    const eng = engineRef.current;
+    if (eng?.kind === "shaka" || eng?.kind === "hls") {
+      try { eng.inst?.destroy(); } catch {}
+    } else if (eng?.kind === "native" && videoRef.current) {
+      videoRef.current.removeAttribute("src");
+      videoRef.current.load();
+    }
+    engineRef.current = null;
+  }, []);
+
+  const loadSource = useCallback(async (
+    index: number,
+    opts?: { sourcesList?: PlaybackSource[]; allowAutoFallback?: boolean; allowHdDrop?: boolean }
+  ) => {
+    const sources = opts?.sourcesList ?? backupSourcesRef.current;
+    const src = sources[index];
+    const video = videoRef.current;
+    if (!src || !video) return;
+
+    const token = ++playTokenRef.current;
+    const allowAutoFallback = opts?.allowAutoFallback ?? false;
+    const allowHdDrop = opts?.allowHdDrop ?? false;
+
+    teardownEngine();
+    setCurrentBackupIndex(index);
+    setError(null);
+    setNotEntitled(false);
+    setLoading(true);
+    setAudioLangs([]);
+    setCurLang("");
+    setQualities([]);
+    setCurQuality("auto");
+    edgeGap.current = Infinity;
+
+    const activeCid = src.channelId || cid;
+    const proxied = (u: string) => apiUrl(`/api/proxy?cid=${encodeURIComponent(activeCid)}&u=${encodeURIComponent(u)}`);
+
+    const failOrFallback = (message: string, { isNotEntitled = false, preferHdDrop = false } = {}) => {
+      if (token !== playTokenRef.current) return;
+      if (preferHdDrop && allowHdDrop) {
+        setHdFailed(cid);
+        return;
+      }
+      if (allowAutoFallback && index + 1 < sources.length) {
+        void loadSource(index + 1, { sourcesList: sources, allowAutoFallback: true, allowHdDrop: false });
+        return;
+      }
+      setNotEntitled(isNotEntitled);
+      setError(message);
+      setLoading(false);
+    };
+
+    // Jio handed back a paywall fallback — try backup source (e.g. M3U Playlist) before failing.
+    if (!src.entitled) {
+      failOrFallback("Not in your JioTV subscription", { isNotEntitled: true });
+      return;
+    }
+
+    // Non-DRM HLS → hls.js (or native HLS on Safari). This is the important path: it plays over plain
+    // HTTP, whereas Shaka needs the Web Crypto API (secure-context only) and fails with error 4042
+    // (NO_WEB_CRYPTO_API) on a http:// LAN address.
+    if (!src.isMpd && !src.hasDrm) {
+      if (Hls.isSupported()) {
+        const hls = new Hls({ enableWorker: true, enableSoftwareAES: true, lowLatencyMode: false });
+        engineRef.current = { kind: "hls", inst: hls };
+        const syncTracks = () => {
+          if (token !== playTokenRef.current) return;
+          // Quality menu from the video levels (dedupe by height, highest first).
+          const heights = Array.from(new Set((hls.levels ?? []).map((l) => l.height).filter(Boolean))).sort((a, b) => b - a) as number[];
+          setQualities(heights.length ? [{ label: "Auto", height: "auto" }, ...heights.map((h) => ({ label: `${h}p`, height: h }))] : []);
+          // Audio menu (dedupe by language/name so a channel isn't listed twice for bitrate variants).
+          const seen = new Set<string>();
+          const alist: string[] = [];
+          for (const t of hls.audioTracks ?? []) {
+            const l = t.lang || t.name;
+            if (l && !seen.has(l)) { seen.add(l); alist.push(l); }
+          }
+          setAudioLangs(alist);
+          const cur = (hls.audioTracks ?? [])[hls.audioTrack];
+          setCurLang(cur ? cur.lang || cur.name : "");
+        };
+        hls.on(Hls.Events.ERROR, (_e, data) => {
+          console.error("[hls.js]", data.type, data.details, data.reason ?? "", data.error ?? "", data);
+          if (data.fatal) {
+            failOrFallback(
+              isCatchup
+                ? "Catch-up isn’t available for this show — Jio didn’t return a playable recording. Most other shows work."
+                : hlsMessage(data)
+            );
+          }
+        });
+        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+          if (token !== playTokenRef.current) return;
+          setLoading(false);
+          syncTracks();
+          const heights = Array.from(new Set((hls.levels ?? []).map((l) => l.height).filter(Boolean))) as number[];
+          const target = prefTargetHeight(heights, readPrefQuality());
+          if (target != null) {
+            const i = hls.levels.findIndex((l) => l.height === target);
+            if (i >= 0) { hls.currentLevel = i; setCurQuality(target); }
+          }
+        });
+        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncTracks);
+        hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, syncTracks);
+        hls.loadSource(proxied(src.manifestUrl));
+        hls.attachMedia(video);
+        return;
+      }
+      // Fallback for browsers with native HLS but no MSE (older Safari / iOS).
+      if (video.canPlayType("application/vnd.apple.mpegurl")) {
+        engineRef.current = { kind: "native", inst: null };
+        video.src = proxied(src.manifestUrl);
+        video.addEventListener("loadedmetadata", () => { if (token === playTokenRef.current) setLoading(false); }, { once: true });
+        video.addEventListener("error", () => failOrFallback("Playback error — couldn’t load this stream."), { once: true });
+        return;
+      }
+      failOrFallback("This browser can’t play HLS.");
+      return;
+    }
+
+    // DRM DASH → Shaka (Widevine needs a secure context, i.e. the server's https:// URL).
+    shaka.polyfill.installAll();
+    if (!shaka.Player.isBrowserSupported()) {
+      failOrFallback("This browser can’t play the stream (no MSE/EME).");
+      return;
+    }
+    try {
+      const player: any = new shaka.Player();
+      engineRef.current = { kind: "shaka", inst: player };
+      await player.attach(video);
+      if (token !== playTokenRef.current) {
+        try { player.destroy(); } catch {}
+        return;
+      }
+      if (src.licenseKey) {
+        const clearKeys = parseClearKeys(src.licenseKey);
+        if (Object.keys(clearKeys).length > 0) player.configure({ drm: { clearKeys } });
+      } else if (src.hasDrm) {
+        player.configure({ drm: { servers: { "com.widevine.alpha": apiUrl(`/api/play/${encodeURIComponent(activeCid)}/license`) } } });
+      }
+      const proxyPrefix = apiUrl("/api/proxy");
+      player.getNetworkingEngine().registerRequestFilter((type: any, request: any) => {
+        if (type === shaka.net.NetworkingEngine.RequestType.LICENSE) return;
+        request.uris = request.uris.map((u: string) => {
+          const alreadyProxied = u.startsWith("/api/proxy") || u.startsWith(proxyPrefix);
+          return alreadyProxied || !/^https?:\/\//i.test(u) ? u : proxied(u);
+        });
+      });
+      player.addEventListener("error", (e: any) => {
+        if (e?.detail?.severity !== shaka.util.Error.Severity.CRITICAL) return;
+        failOrFallback(drmMessage(e?.detail), { preferHdDrop: true });
+      });
+      await player.load(src.manifestUrl);
+      if (token !== playTokenRef.current) return;
+      setLoading(false);
+      try {
+        setAudioLangs(player.getAudioLanguages());
+        setCurLang(player.getVariantTracks().find((t: any) => t.active)?.language ?? "");
+        const heights = Array.from(new Set(player.getVariantTracks().map((t: any) => t.height).filter(Boolean))).sort((a: any, b: any) => b - a) as number[];
+        setQualities([{ label: "Auto", height: "auto" }, ...heights.map((h) => ({ label: `${h}p`, height: h }))]);
+        const target = prefTargetHeight(heights, readPrefQuality());
+        if (target != null) {
+          player.configure({ abr: { enabled: false } });
+          const t = player.getVariantTracks().find((v: any) => v.height === target);
+          if (t) { player.selectVariantTrack(t, true); setCurQuality(target); }
+        }
+      } catch {}
+    } catch (e: any) {
+      failOrFallback(drmMessage(e) || e?.message || "Failed to start playback", { preferHdDrop: true });
+    }
+  }, [cid, isCatchup, teardownEngine]);
+
   useEffect(() => {
     let cancelled = false;
-    setError(null); setNotEntitled(false); setLoading(true);
-    setAudioLangs([]); setCurLang(""); setQualities([]); setCurQuality("auto");
-    setDuration(0); setPosition(0); setBehind(0); edgeGap.current = Infinity;
-
-    let key = cid;
-    let activeCid = cid;
-    const proxied = (u: string) => `/api/proxy?cid=${encodeURIComponent(activeCid)}&u=${encodeURIComponent(u)}`;
+    playTokenRef.current += 1;
+    teardownEngine();
+    backupSourcesRef.current = [];
+    setCurrentBackupSources([]);
+    setCurrentBackupIndex(0);
+    setError(null);
+    setNotEntitled(false);
+    setLoading(true);
+    setAudioLangs([]);
+    setCurLang("");
+    setQualities([]);
+    setCurQuality("auto");
+    setDuration(0);
+    setPosition(0);
+    setBehind(0);
+    edgeGap.current = Infinity;
 
     async function start() {
-      const video = videoRef.current; if (!video) return;
-      let info;
+      if (!videoRef.current) return;
+      let key = cid;
       if (/^\d+$/.test(cid) && hdFailed !== cid && (await widevineOk())) key = `hd.${cid}`;
-      activeCid = key;
       if (cancelled) return;
       const hdTry = key !== cid;
-      const dropHd = () => { if (!cancelled) setHdFailed(cid); };
-      try { info = await api.playInfo(key); } catch (e: any) { if (hdTry) { dropHd(); return; } if (!cancelled) { setError(e?.message ?? "Failed to start playback"); setLoading(false); } return; }
-      if (cancelled) return;
-      activeCid = info.channelId || key;
-      // Jio handed back a paywall fallback — the account isn't subscribed to this channel.
-      if (!info.entitled) { setNotEntitled(true); setError("Not in your JioTV subscription"); setLoading(false); return; }
-
-      // Non-DRM HLS → hls.js (or native HLS on Safari). This is the important path: it plays over plain
-      // HTTP, whereas Shaka needs the Web Crypto API (secure-context only) and fails with error 4042
-      // (NO_WEB_CRYPTO_API) on a http:// LAN address. Most JioTV channels resolve to this non-DRM HLS.
-      if (!info.isMpd && !info.hasDrm) {
-        // Prefer hls.js even where the browser also has native HLS, so our quality + audio-track menu
-        // works consistently (native HLS gives us no track controls).
-        if (Hls.isSupported()) {
-          const hls = new Hls({ enableWorker: true, enableSoftwareAES: true, lowLatencyMode: false });
-          engineRef.current = { kind: "hls", inst: hls };
-          const syncTracks = () => {
-            if (cancelled) return;
-            // Quality menu from the video levels (dedupe by height, highest first).
-            const heights = Array.from(new Set((hls.levels ?? []).map((l) => l.height).filter(Boolean))).sort((a, b) => b - a) as number[];
-            setQualities(heights.length ? [{ label: "Auto", height: "auto" }, ...heights.map((h) => ({ label: `${h}p`, height: h }))] : []);
-            // Audio menu (dedupe by language/name so a channel isn't listed twice for bitrate variants).
-            const seen = new Set<string>(); const alist: string[] = [];
-            for (const t of hls.audioTracks ?? []) { const l = t.lang || t.name; if (l && !seen.has(l)) { seen.add(l); alist.push(l); } }
-            setAudioLangs(alist);
-            const cur = (hls.audioTracks ?? [])[hls.audioTrack];
-            setCurLang(cur ? cur.lang || cur.name : "");
-          };
-          hls.on(Hls.Events.ERROR, (_e, data) => {
-            console.error("[hls.js]", data.type, data.details, data.reason ?? "", data.error ?? "", data);
-            if (data.fatal && !cancelled) setError(isCatchup ? "Catch-up isn’t available for this show — Jio didn’t return a playable recording. Most other shows work." : hlsMessage(data));
-          });
-          hls.on(Hls.Events.MANIFEST_PARSED, () => {
-            if (cancelled) return;
-            setLoading(false); syncTracks();
-            // Apply the user's default-quality preference (Channels page dropdown).
-            const heights = Array.from(new Set((hls.levels ?? []).map((l) => l.height).filter(Boolean))) as number[];
-            const target = prefTargetHeight(heights, readPrefQuality());
-            if (target != null) { const i = hls.levels.findIndex((l) => l.height === target); if (i >= 0) { hls.currentLevel = i; setCurQuality(target); } }
-          });
-          hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncTracks);
-          hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, syncTracks);
-          hls.loadSource(proxied(info.manifestUrl));
-          hls.attachMedia(video);
-          return;
-        }
-        // Fallback for browsers with native HLS but no MSE (older Safari / iOS).
-        if (video.canPlayType("application/vnd.apple.mpegurl")) {
-          engineRef.current = { kind: "native", inst: null };
-          video.src = proxied(info.manifestUrl);
-          video.addEventListener("loadedmetadata", () => !cancelled && setLoading(false), { once: true });
-          video.addEventListener("error", () => !cancelled && setError("Playback error — couldn’t load this stream."));
-          return;
-        }
-        setError("This browser can’t play HLS."); setLoading(false); return;
-      }
-
-      // DRM DASH → Shaka (Widevine needs a secure context, i.e. the server's https:// URL).
-      shaka.polyfill.installAll();
-      if (!shaka.Player.isBrowserSupported()) { setError("This browser can’t play the stream (no MSE/EME)."); setLoading(false); return; }
+      let info;
       try {
-        const player: any = new shaka.Player();
-        engineRef.current = { kind: "shaka", inst: player };
-        await player.attach(video);
-        if (info.licenseKey) {
-          const clearKeys = parseClearKeys(info.licenseKey);
-          if (Object.keys(clearKeys).length > 0) player.configure({ drm: { clearKeys } });
-        } else if (info.hasDrm) {
-          player.configure({ drm: { servers: { "com.widevine.alpha": `/api/play/${encodeURIComponent(activeCid)}/license` } } });
+        info = await api.playInfo(key);
+      } catch (e: any) {
+        if (hdTry) {
+          if (!cancelled) setHdFailed(cid);
+          return;
         }
-        player.getNetworkingEngine().registerRequestFilter((type: any, request: any) => {
-          if (type === shaka.net.NetworkingEngine.RequestType.LICENSE) return;
-          request.uris = request.uris.map((u: string) =>
-            u.startsWith("/api/proxy") || !/^https?:\/\//i.test(u) ? u : proxied(u));
-        });
-        player.addEventListener("error", (e: any) => {
-          if (e?.detail?.severity !== shaka.util.Error.Severity.CRITICAL) return; // Shaka retries the rest itself
-          hdTry ? dropHd() : setError(drmMessage(e?.detail));
-        });
-        await player.load(info.manifestUrl);
-        if (cancelled) return;
-        setLoading(false);
-        try {
-          setAudioLangs(player.getAudioLanguages());
-          setCurLang(player.getVariantTracks().find((t: any) => t.active)?.language ?? "");
-          const heights = Array.from(new Set(player.getVariantTracks().map((t: any) => t.height).filter(Boolean))).sort((a: any, b: any) => b - a) as number[];
-          setQualities([{ label: "Auto", height: "auto" }, ...heights.map((h) => ({ label: `${h}p`, height: h }))]);
-          // Apply the user's default-quality preference (Channels page dropdown).
-          const target = prefTargetHeight(heights, readPrefQuality());
-          if (target != null) { player.configure({ abr: { enabled: false } }); const t = player.getVariantTracks().find((v: any) => v.height === target); if (t) { player.selectVariantTrack(t, true); setCurQuality(target); } }
-        } catch {}
-      } catch (e: any) { if (hdTry) dropHd(); else if (!cancelled) { setError(drmMessage(e) || e?.message || "Failed to start playback"); setLoading(false); } }
+        if (!cancelled) {
+          setError(e?.message ?? "Failed to start playback");
+          setLoading(false);
+        }
+        return;
+      }
+      if (cancelled) return;
+
+      const sources: PlaybackSource[] = info.sources?.length
+        ? info.sources
+        : [{
+            name: info.channelId.startsWith("m3u.") ? "M3U Playlist" : "JioTV",
+            channelId: info.channelId || key,
+            isMpd: info.isMpd,
+            manifestUrl: info.manifestUrl,
+            hasDrm: info.hasDrm,
+            licenseKey: info.licenseKey,
+            entitled: info.entitled,
+          }];
+
+      backupSourcesRef.current = sources;
+      setCurrentBackupSources(sources);
+      setCurrentBackupIndex(0);
+      await loadSource(0, { sourcesList: sources, allowAutoFallback: true, allowHdDrop: hdTry });
     }
+
     start();
     return () => {
       cancelled = true;
-      const eng = engineRef.current;
-      if (eng?.kind === "shaka" || eng?.kind === "hls") eng.inst?.destroy();
-      else if (eng?.kind === "native" && videoRef.current) { videoRef.current.removeAttribute("src"); videoRef.current.load(); }
-      engineRef.current = null;
+      playTokenRef.current += 1;
+      teardownEngine();
     };
-  }, [cid, hdFailed]);
+  }, [cid, hdFailed, loadSource, teardownEngine]);
 
   useEffect(() => {
     const v = videoRef.current; if (!v) return;
@@ -509,10 +701,54 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
   }, []);
   useEffect(() => () => window.clearTimeout(hideTimer.current), []);
 
+  useEffect(() => {
+    const v = videoRef.current;
+    const handleFullscreenChange = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      const fsEl = document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+      const active = Boolean(fsEl);
+      setIsFullscreen(active);
+      if (active) lockLandscapeOrientation();
+      else unlockOrientation();
+      nudge();
+    };
+    const handleVideoBeginFs = () => {
+      setIsFullscreen(true);
+      lockLandscapeOrientation();
+      nudge();
+    };
+    const handleVideoEndFs = () => {
+      setIsFullscreen(false);
+      unlockOrientation();
+      nudge();
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    document.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+    v?.addEventListener("webkitbeginfullscreen", handleVideoBeginFs);
+    v?.addEventListener("webkitendfullscreen", handleVideoEndFs);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      document.removeEventListener("webkitfullscreenchange", handleFullscreenChange);
+      v?.removeEventListener("webkitbeginfullscreen", handleVideoBeginFs);
+      v?.removeEventListener("webkitendfullscreen", handleVideoEndFs);
+      unlockOrientation();
+    };
+  }, [nudge]);
+
+  const pickZoom = (mode: ZoomMode) => {
+    setZoomMode(mode);
+    try { localStorage.setItem("zoomMode", mode); } catch {}
+    nudge();
+  };
+  const cycleZoom = () => {
+    const next = zoomModes[(zoomModes.indexOf(zoomMode) + 1) % zoomModes.length];
+    pickZoom(next);
+  };
+
   const togglePlay = () => { const v = videoRef.current; if (!v) return; v.paused ? v.play() : v.pause(); nudge(); };
   const onVolInput = (val: number) => { const v = videoRef.current; if (!v) return; v.volume = val; v.muted = val === 0; };
   const toggleMute = () => { const v = videoRef.current; if (v) v.muted = !v.muted; nudge(); };
-  const togglePip = () => { const v = videoRef.current; if (!v) return; document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture?.().catch(() => {}); };
+  const togglePiP = () => { const v = videoRef.current; if (!v) return; document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture?.().catch(() => {}); };
   // ←/→: 10 s inside what the stream keeps (the whole show for catch-up, ~60 s for live).
   const seekBy = (d: number) => {
     const v = videoRef.current; if (!v || !v.seekable.length) return;
@@ -522,9 +758,34 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
   };
   const liveGap = () => (Number.isFinite(edgeGap.current) ? edgeGap.current : 3);
   const goLiveEdge = () => { const v = videoRef.current; if (v?.seekable.length) { v.currentTime = v.seekable.end(v.seekable.length - 1) - liveGap(); v.play().catch(() => {}); } };
-  const toggleFull = () => { const el = boxRef.current; if (!el) return; document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.(); };
+  const unifiedFullscreen = () => {
+    const el = boxRef.current as (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void }) | null;
+    const v = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const fsEl = document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+    if (fsEl) {
+      unlockOrientation();
+      if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      else doc.webkitExitFullscreen?.();
+      return;
+    }
+    if (el?.requestFullscreen) {
+      el.requestFullscreen()
+        .then(() => lockLandscapeOrientation())
+        .catch(() => {});
+    } else if (el?.webkitRequestFullscreen) {
+      el.webkitRequestFullscreen();
+      lockLandscapeOrientation();
+    } else if (v?.webkitEnterFullscreen) {
+      v.webkitEnterFullscreen();
+      lockLandscapeOrientation();
+    }
+  };
   const keyActionsRef = useRef<Record<string, () => void>>({});
-  keyActionsRef.current = { " ": togglePlay, k: togglePlay, f: toggleFull, m: toggleMute, p: togglePip, arrowleft: () => seekBy(-10), arrowright: () => seekBy(10) };
+  keyActionsRef.current = { " ": togglePlay, k: togglePlay, f: unifiedFullscreen, m: toggleMute, p: togglePiP, z: cycleZoom, arrowleft: () => seekBy(-10), arrowright: () => seekBy(10) };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Space on a focused button presses that button instead.
@@ -554,9 +815,9 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
   };
 
   return (
-    <div ref={boxRef} className="player-box relative w-full aspect-video bg-black rounded-lg overflow-hidden"
+    <div ref={boxRef} className={`player-box relative bg-black overflow-hidden ${isFullscreen ? "w-screen h-screen rounded-none" : "w-full aspect-video rounded-lg"}`}
       onMouseMove={nudge} onMouseLeave={() => setControls(false)} style={{ cursor: controls ? "default" : "none" }}>
-      <video ref={videoRef} className="absolute inset-0 h-full w-full" autoPlay playsInline onClick={togglePlay} />
+      <video ref={videoRef} className={`absolute inset-0 h-full w-full ${ZOOM_CLASS[zoomMode]}`} autoPlay playsInline onClick={togglePlay} />
 
       {/* title (top) */}
       <div className={`absolute inset-x-0 top-0 p-3 bg-gradient-to-b from-black/70 to-transparent text-white text-sm font-medium truncate transition-opacity ${controls ? "opacity-100" : "opacity-0"}`}>{title}</div>
@@ -585,7 +846,7 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
       </div>
 
       {/* controls (bottom) */}
-      <div className={`absolute inset-x-0 bottom-0 flex flex-col gap-1.5 p-3 bg-gradient-to-t from-black/80 to-transparent transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
+      <div className={`absolute inset-x-0 bottom-0 flex flex-col gap-1.5 p-2.5 sm:p-3 bg-gradient-to-t from-black/80 to-transparent transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
         {/* Seek bar — catch-up only (live HLS reports a short DVR window we must NOT expose as a scrubber). */}
         {isCatchup && duration > 0 && (
           <div className="flex items-center gap-2 text-white text-[11px] tabular-nums">
@@ -596,48 +857,171 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
             <span>{fmtDur(duration)}</span>
           </div>
         )}
-        <div className="flex items-center gap-2">
-        <button className="text-white w-10 h-10 md:w-8 md:h-8 grid place-items-center" onClick={togglePlay} title={paused ? "Play" : "Pause"}>
-          {paused ? <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
-                  : <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>}
-        </button>
-        <button className="text-white w-10 h-10 md:w-8 md:h-8 grid place-items-center" onClick={toggleMute} title="Mute (M)">
-          {muted || volume === 0 ? <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3L19 9.5 17.5 8 15 10.5 12.5 8 11 9.5 13.5 12 11 14.5 12.5 16 15 13.5 17.5 16 19 14.5z" /></svg>
-                               : <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13 3a4 4 0 0 0-2-3.5v7A4 4 0 0 0 16 12z" /></svg>}
-        </button>
-        <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => onVolInput(Number(e.target.value))} className="w-20 accent-white" title="Volume" />
-        {!isCatchup && !loading && !error && (
-          <button onClick={goLiveEdge} title="Back to live" disabled={atLive}
-            className={`ml-1 px-2 h-6 rounded text-[11px] font-semibold tracking-wide ${atLive ? "text-white cursor-default" : "bg-white/20 text-white hover:bg-white/30"}`}>
-            <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle ${atLive ? "bg-red-500" : "bg-white/60"}`} />
-            {atLive ? "LIVE" : `−${Math.round(lag)}s · Go live`}
+        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
+          {prevChannel && (
+            <button
+              type="button"
+              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
+              onClick={prevChannel}
+              title="Previous channel (↑)"
+              aria-label="Previous channel"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></svg>
+            </button>
+          )}
+          <button
+            type="button"
+            className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
+            onClick={togglePlay}
+            title={paused ? "Play" : "Pause"}
+            aria-label={paused ? "Play" : "Pause"}
+          >
+            {paused ? <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                    : <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>}
           </button>
-        )}
-        <div className="ml-auto flex items-center gap-1">
-          {(audioLangs.length > 1 || qualities.length > 1) && (
+          {nextChannel && (
+            <button
+              type="button"
+              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
+              onClick={nextChannel}
+              title="Next channel (↓)"
+              aria-label="Next channel"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
+            </button>
+          )}
+          <button
+            type="button"
+            className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
+            onClick={toggleMute}
+            title="Mute (M)"
+            aria-label="Mute"
+          >
+            {muted || volume === 0 ? <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3L19 9.5 17.5 8 15 10.5 12.5 8 11 9.5 13.5 12 11 14.5 12.5 16 15 13.5 17.5 16 19 14.5z" /></svg>
+                                 : <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13 3a4 4 0 0 0-2-3.5v7A4 4 0 0 0 16 12z" /></svg>}
+          </button>
+          <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => onVolInput(Number(e.target.value))} className="hidden sm:block w-16 md:w-20 accent-white" title="Volume" aria-label="Volume" />
+          {!isCatchup && !loading && !error && (
+            <button onClick={goLiveEdge} title="Back to live" disabled={atLive}
+              className={`ml-0.5 px-2 h-7 rounded text-[11px] font-semibold tracking-wide ${atLive ? "text-white cursor-default" : "bg-white/20 text-white hover:bg-white/30"}`}>
+              <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle ${atLive ? "bg-red-500" : "bg-white/60"}`} />
+              {atLive ? "LIVE" : `−${Math.round(lag)}s · Go live`}
+            </button>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-1 sm:gap-1.5">
+            {currentBackupSources.length > 0 && (
+              <select
+                id="sourceMenu"
+                aria-label="Stream source"
+                title="Stream source"
+                value={currentBackupIndex}
+                onChange={(e) => {
+                  const idx = Number(e.target.value);
+                  if (!Number.isNaN(idx)) void loadSource(idx, { allowAutoFallback: false, allowHdDrop: false });
+                  nudge();
+                }}
+                className="h-7 rounded bg-black/55 border border-white/20 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/75"
+              >
+                {currentBackupSources.map((source, i) => (
+                  <option key={`${source.channelId}-${i}`} value={i} className="bg-neutral-900 text-white">
+                    {source.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {qualities.length > 0 && (
+              <select
+                id="qualityMenu"
+                aria-label="Quality"
+                title="Quality"
+                value={curQuality === "auto" ? "auto" : String(curQuality)}
+                onChange={(e) => {
+                  const val = e.target.value === "auto" ? "auto" : Number(e.target.value);
+                  const found = qualities.find((q) => q.height === val);
+                  if (found) pickQuality(found);
+                  nudge();
+                }}
+                className="h-7 rounded bg-black/55 border border-white/20 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/75"
+              >
+                {qualities.map((q) => (
+                  <option key={String(q.height)} value={String(q.height)} className="bg-neutral-900 text-white">
+                    {q.label}
+                  </option>
+                ))}
+              </select>
+            )}
+            {audioLangs.length > 0 && (
+              <select
+                id="audioMenu"
+                aria-label="Audio track"
+                title="Audio language"
+                value={curLang}
+                onChange={(e) => {
+                  pickLang(e.target.value);
+                  nudge();
+                }}
+                className="h-7 rounded bg-black/55 border border-white/20 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/75"
+              >
+                {audioLangs.map((l) => (
+                  <option key={l} value={l} className="bg-neutral-900 text-white">
+                    {langName(l)}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              className="text-white/95 hover:text-white px-2 h-7 rounded bg-white/15 hover:bg-white/25 text-[11px] font-medium whitespace-nowrap transition-colors"
+              onClick={cycleZoom}
+              title={`Change View · ${zoomMode} (Z)`}
+            >
+              Change View <span className="opacity-75 capitalize">({zoomMode})</span>
+            </button>
             <div className="relative">
-              <button className="text-white w-10 h-10 md:w-8 md:h-8 grid place-items-center" onClick={() => setMenu((m) => !m)} title="Audio & quality">
+              <button
+                type="button"
+                className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
+                onClick={() => setMenu((m) => !m)}
+                title="Settings (Audio, quality & zoom)"
+                aria-label="Settings"
+              >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1A2 2 0 1 1 6.9 4l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 20.9 6l-.1.1a1.7 1.7 0 0 0-.3 1.9V8a1.7 1.7 0 0 0 1.5 1H22a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
               </button>
               {menu && (
                 <div className="absolute bottom-10 right-0 w-48 card !p-2 bg-surface shadow-lg">
                   {audioLangs.length > 1 && (<div className="mb-2"><div className="text-subtle text-xs px-2 py-1">Audio</div>
                     {audioLangs.map((l) => <button key={l} onClick={() => pickLang(l)} className={`block w-full text-left px-2 py-1.5 rounded-md text-sm ${curLang === l ? "text-accent" : "hover:bg-surface-hover"}`}>{langName(l)}</button>)}</div>)}
-                  {qualities.length > 1 && (<div><div className="text-subtle text-xs px-2 py-1">Quality</div>
+                  {qualities.length > 1 && (<div className="mb-2"><div className="text-subtle text-xs px-2 py-1">Quality</div>
                     {qualities.map((q) => <button key={String(q.height)} onClick={() => pickQuality(q)} className={`block w-full text-left px-2 py-1.5 rounded-md text-sm ${curQuality === q.height ? "text-accent" : "hover:bg-surface-hover"}`}>{q.label}</button>)}</div>)}
+                  <div>
+                    <div className="text-subtle text-xs px-2 py-1">Zoom</div>
+                    {zoomModes.map((z) => (
+                      <button key={z} onClick={() => { pickZoom(z); setMenu(false); }} className={`block w-full text-left px-2 py-1.5 rounded-md text-sm capitalize ${zoomMode === z ? "text-accent" : "hover:bg-surface-hover"}`}>{z}</button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
-          )}
-          {document.pictureInPictureEnabled && (
-            <button className="text-white w-10 h-10 md:w-8 md:h-8 grid place-items-center" onClick={togglePip} title="Picture-in-picture (P)">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2" /><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" /></svg>
+            {document.pictureInPictureEnabled && (
+              <button type="button" className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15" onClick={togglePiP} title="Picture-in-picture (P)" aria-label="Picture in picture">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2" /><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" /></svg>
+              </button>
+            )}
+            <button
+              id="fullscreenBtn"
+              type="button"
+              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
+              onClick={unifiedFullscreen}
+              title={isFullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)"}
+              aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            >
+              {isFullscreen ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7" /></svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" /></svg>
+              )}
             </button>
-          )}
-          <button className="text-white w-10 h-10 md:w-8 md:h-8 grid place-items-center" onClick={toggleFull} title="Fullscreen (F)">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" /></svg>
-          </button>
-        </div>
+          </div>
         </div>
       </div>
     </div>

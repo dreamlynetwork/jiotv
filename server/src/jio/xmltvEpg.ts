@@ -1,6 +1,7 @@
 import zlib from "node:zlib";
 import type { EpgProgram } from "./epg";
 import { assertSafeExternalUrl } from "../util/safeUrl";
+import { parseXmltvText, XMLTV_REFRESH_INTERVAL_MS } from "./xmltvParser";
 
 /**
  * Optional XMLTV EPG source. Downloads an .xml or .xml.gz guide, parses <programme> elements within a
@@ -9,73 +10,93 @@ import { assertSafeExternalUrl } from "../util/safeUrl";
  */
 
 let cache = new Map<string, EpgProgram[]>();
+let rawXmlText = "";
+let cachedUrl = "";
 let lastSync = 0;
+let lastAttempt = 0;
 let status: "idle" | "downloading" | "parsing" | "ok" | string = "idle";
-
-function parseXmltvDate(s: string): number {
-  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-]\d{4}))?/.exec(s.trim());
-  if (!m) return 0;
-  let ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
-  if (m[7]) {
-    const sign = m[7][0] === "-" ? -1 : 1;
-    ms -= sign * (+m[7].slice(1, 3) * 60 + +m[7].slice(3, 5)) * 60000;
-  }
-  return ms;
-}
-
-function decodeXml(s: string): string {
-  return s
-    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&")
-    .trim();
-}
+let inflight: Promise<void> | null = null;
+let inflightUrl = "";
+let inflightToken: symbol | null = null;
+let refreshTimer: NodeJS.Timeout | null = null;
 
 export async function refreshXmltv(url: string): Promise<void> {
-  status = "downloading";
-  try {
-    const safeUrl = assertSafeExternalUrl(url).toString();
-    const res = await fetch(safeUrl, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(120_000) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    let buf = Buffer.from(await res.arrayBuffer());
-    if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf); // gzip magic bytes
-    const text = buf.toString("utf8");
+  const cleanUrl = url.trim();
+  if (!cleanUrl) throw new Error("XMLTV URL is empty");
+  if (inflight && inflightUrl === cleanUrl) return inflight;
 
-    status = "parsing";
-    const map = new Map<string, EpgProgram[]>();
-    const now = Date.now();
-    const past = now - 3 * 3600_000;
-    const future = now + 24 * 3600_000;
-    const re = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
-    let mm: RegExpExecArray | null;
-    while ((mm = re.exec(text))) {
-      const attrs = mm[1], body = mm[2];
-      const ch = /channel="([^"]+)"/.exec(attrs)?.[1];
-      if (!ch) continue;
-      const start = parseXmltvDate(/start="([^"]+)"/.exec(attrs)?.[1] ?? "");
-      const stop = parseXmltvDate(/stop="([^"]+)"/.exec(attrs)?.[1] ?? "");
-      if (!start || !stop || stop < past || start > future) continue;
-      const title = decodeXml(/<title[^>]*>([\s\S]*?)<\/title>/.exec(body)?.[1] ?? "");
-      if (!title) continue;
-      const description = decodeXml(/<desc[^>]*>([\s\S]*?)<\/desc>/.exec(body)?.[1] ?? "");
-      const iconRaw = decodeXml(/<icon\b[^>]*src="([^"]+)"/i.exec(body)?.[1] ?? "");
-      const poster = /^https?:\/\//i.test(iconRaw) ? iconRaw : undefined;
-      const epRaw = /<episode-num\b[^>]*>(\d+)<\/episode-num>/i.exec(body)?.[1];
-      const episodeNum = epRaw && Number(epRaw) > 0 ? Number(epRaw) : undefined;
-      const ratingRaw = decodeXml(/<rating\b[^>]*>[\s\S]*?<value>([\s\S]*?)<\/value>[\s\S]*?<\/rating>/i.exec(body)?.[1] ?? "");
-      const rating = ratingRaw || undefined;
-      const arr = map.get(ch) ?? [];
-      arr.push({ title, description, startMs: start, stopMs: stop, poster, episodeNum, rating });
-      map.set(ch, arr);
+  const token = Symbol();
+  inflightToken = token;
+  inflightUrl = cleanUrl;
+  const task = (async () => {
+    status = "downloading";
+    lastAttempt = Date.now();
+    try {
+      const safeUrl = assertSafeExternalUrl(cleanUrl).toString();
+      const res = await fetch(safeUrl, {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(120_000),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      let buf = Buffer.from(await res.arrayBuffer());
+      if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf); // gzip magic bytes
+      const text = buf.toString("utf8");
+
+      status = "parsing";
+      const map = parseXmltvText(text);
+      cache = map;
+      rawXmlText = text;
+      cachedUrl = cleanUrl;
+      lastSync = Date.now();
+      status = "ok";
+    } catch (e) {
+      status = `error: ${(e as Error).message}`;
+      throw e;
+    } finally {
+      if (inflightToken === token) {
+        inflight = null;
+        inflightUrl = "";
+        inflightToken = null;
+      }
     }
-    for (const arr of map.values()) arr.sort((a, b) => a.startMs - b.startMs);
-    cache = map;
-    lastSync = Date.now();
-    status = "ok";
-  } catch (e) {
-    status = `error: ${(e as Error).message}`;
-    throw e;
+  })();
+
+  inflight = task;
+  return task;
+}
+
+/**
+ * Ensures the cached XMLTV data matches `url` and is fresh. If stale, either awaits a refresh
+ * (default) or refreshes in the background when `backgroundIfCached` is set and cached data exists.
+ */
+export async function ensureXmltvFresh(
+  url: string,
+  opts?: { maxAgeMs?: number; backgroundIfCached?: boolean }
+): Promise<void> {
+  const cleanUrl = url.trim();
+  if (!cleanUrl) return;
+  const maxAgeMs = opts?.maxAgeMs ?? XMLTV_REFRESH_INTERVAL_MS;
+  const urlChanged = cachedUrl !== cleanUrl;
+  const stale = Date.now() - lastSync >= maxAgeMs;
+
+  if (!urlChanged && lastSync > 0 && !stale) return;
+
+  if (!urlChanged && opts?.backgroundIfCached && rawXmlText) {
+    // Avoid hammering a failing URL on every channel click: retry at most every 5 minutes in background.
+    if (Date.now() - lastAttempt >= 5 * 60_000) {
+      void refreshXmltv(cleanUrl).catch(() => {});
+    }
+    return;
   }
+
+  await refreshXmltv(cleanUrl);
+}
+
+/** Returns the cached raw XMLTV document for external players, auto-refreshing when stale or URL changed. */
+export async function getXmltvRaw(url: string): Promise<string> {
+  await ensureXmltvFresh(url);
+  return rawXmlText;
 }
 
 export function getXmltvEpg(channelId: string): EpgProgram[] {
@@ -84,4 +105,38 @@ export function getXmltvEpg(channelId: string): EpgProgram[] {
 
 export function xmltvStatus() {
   return { status, lastSync, channels: cache.size };
+}
+
+/**
+ * Starts the automatic XMLTV refresh scheduler. Immediately syncs at boot if `mode === "xmltv"`,
+ * and checks every 5 minutes so stale guides refresh every 30 minutes automatically (and failed
+ * syncs recover quickly).
+ */
+export function startXmltvScheduler(getConfig: () => { mode: "native" | "xmltv"; url: string }): void {
+  const tick = () => {
+    const cfg = getConfig();
+    if (cfg.mode !== "xmltv" || !cfg.url.trim()) return;
+    const cleanUrl = cfg.url.trim();
+    const urlChanged = cachedUrl !== cleanUrl;
+    const stale = lastSync === 0 || Date.now() - lastSync >= XMLTV_REFRESH_INTERVAL_MS;
+    const retryDue = Date.now() - lastAttempt >= 5 * 60_000;
+    if ((urlChanged || stale) && (lastSync === 0 || retryDue)) {
+      void refreshXmltv(cleanUrl).catch((err) => {
+        console.warn("[epg] automatic XMLTV refresh failed:", (err as Error).message);
+      });
+    }
+  };
+
+  tick();
+  if (!refreshTimer) {
+    refreshTimer = setInterval(tick, 5 * 60_000);
+    refreshTimer.unref();
+  }
+}
+
+export function stopXmltvScheduler(): void {
+  if (refreshTimer) {
+    clearInterval(refreshTimer);
+    refreshTimer = null;
+  }
 }

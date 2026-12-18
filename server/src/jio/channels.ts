@@ -1,24 +1,7 @@
 import { jio } from "../config";
 import { getExtraChannels } from "./extraChannels";
-
-export interface Channel {
-  id: string;
-  name: string;
-  logoUrl: string;
-  group: string;
-  language: string;
-  isDrm: boolean;
-  isCatchup?: boolean;
-  channelNumber: number;
-  /** Jio's set-top-box channel number (`stbChannelNumber`) when the list carries one → M3U tvg-chno. */
-  stbNumber?: number;
-  /** v3.1 `is_premium`. */
-  isPremium?: boolean;
-  /** v3.1 `plan_type` ("free", "premium", "guest"...). */
-  planType?: string;
-  streamUrl?: string;
-  licenseKey?: string;
-}
+import type { Channel } from "./extraCatalog";
+export type { Channel };
 
 /**
  * Jio's current channel list is **v3.1** (~1200 ids, with stbChannelNumber / is_premium / plan_type).

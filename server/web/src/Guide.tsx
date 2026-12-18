@@ -112,16 +112,16 @@ function GuideRow({ channel, channelId, nowMs, onPlay }: { channel: Channel; cha
       onClick={onPlay}
       className="card card-hover w-full min-w-0 !p-4 flex flex-col lg:flex-row lg:items-center gap-4 text-left"
     >
-      {/* Channel logo, channel name, and channel ID */}
+      {/* Channel logo and channel name */}
       <div className="flex items-center gap-3 lg:w-60 shrink-0 min-w-0">
         <ChannelLogo src={channel.logoUrl} name={channel.name} className="h-11 w-11" />
         <div className="min-w-0 flex-1">
           <div className="text-sm sm:text-base font-semibold text-fg truncate">{channel.name}</div>
-          <div className="text-subtle text-xs truncate tabular-nums mt-0.5">
-            <span className="font-mono">ID {channelId}</span>
-            {channel.channelNumber ? ` · Ch ${channel.channelNumber}` : ""}
-            {` · ${channel.group}`}
-          </div>
+          {channel.channelNumber > 0 && (
+            <div className="text-subtle text-xs truncate tabular-nums mt-0.5">
+              Ch {channel.channelNumber}
+            </div>
+          )}
         </div>
       </div>
 

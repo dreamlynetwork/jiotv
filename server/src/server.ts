@@ -10,7 +10,8 @@ import { registerPlayRoutes } from "./api/play";
 import { registerPlaylistRoutes } from "./api/playlist";
 import { startRefreshScheduler, stopRefreshScheduler } from "./refresh";
 import { initExtraChannels, stopExtraChannelsScheduler } from "./jio/extraChannels";
-import { isAdminConfigured } from "./store/settings";
+import { startXmltvScheduler, stopXmltvScheduler } from "./jio/xmltvEpg";
+import { getEpgConfig, isAdminConfigured } from "./store/settings";
 import { ensureCert } from "./https";
 import { redactUrl } from "./util/redact";
 import { rateLimitKey } from "./util/clientIp";
@@ -113,6 +114,7 @@ async function shutdown(signal: string): Promise<void> {
   }, 10_000).unref();
   stopRefreshScheduler();
   stopExtraChannelsScheduler();
+  stopXmltvScheduler();
   await Promise.allSettled(apps.map((a) => a.close()));
   closeDb();
   process.exit(0);
@@ -127,6 +129,7 @@ async function main() {
 
   startRefreshScheduler();
   initExtraChannels();
+  startXmltvScheduler(getEpgConfig);
   const discovery = startDiscovery();
   if (discovery) process.once("exit", () => discovery.close());
 

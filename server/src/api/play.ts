@@ -3,7 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { requireAdmin, requireServerToken } from "./auth";
 import { getChannels } from "../jio/channels";
 import { getNativeEpg } from "../jio/epg";
-import { getXmltvEpg, refreshXmltv, xmltvStatus } from "../jio/xmltvEpg";
+import { getXmltvEpg, ensureXmltvFresh, refreshXmltv, xmltvStatus } from "../jio/xmltvEpg";
 import { getEpgConfig, setEpgConfig } from "../store/settings";
 import { getFavorites, toggleFavorite, setFavorites } from "../store/db";
 import { getPlaybackInfo, proxyUpstream, proxyLicense, rewriteManifest } from "../proxy/streamProxy";
@@ -23,7 +23,13 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
     { preHandler: requireAdmin },
     async (req) => {
       // Use the XMLTV guide when configured (and it has data for this channel), else native Jio EPG.
-      if (getEpgConfig().mode === "xmltv") {
+      const cfg = getEpgConfig();
+      if (cfg.mode === "xmltv" && cfg.url) {
+        try {
+          await ensureXmltvFresh(cfg.url, { backgroundIfCached: true });
+        } catch {
+          /* fall back to existing cache or native Jio EPG */
+        }
         const x = getXmltvEpg(req.params.id);
         if (x.length) return { programs: x };
       }
@@ -46,7 +52,7 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
     setEpgConfig(mode === "xmltv" ? "xmltv" : "native", cleanUrl);
     const cfg = getEpgConfig();
     if (cfg.mode === "xmltv") refreshXmltv(cfg.url).catch(() => {}); // fire-and-forget download
-    return { ok: true };
+    return { ok: true, ...xmltvStatus() };
   });
   app.post("/api/admin/epg/refresh", { preHandler: requireAdmin }, async (_req, reply) => {
     const cfg = getEpgConfig();

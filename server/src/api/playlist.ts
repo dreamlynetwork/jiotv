@@ -12,7 +12,7 @@ import { filterPlaylistChannels, needsWidevine } from "./playlistFilter";
 import { isAuthEnabled, envServerToken, getEpgConfig } from "../store/settings";
 import { baseUrl } from "../util/baseUrl";
 import { safeEqual } from "./auth";
-import { assertSafeExternalUrl } from "../util/safeUrl";
+import { getXmltvRaw } from "../jio/xmltvEpg";
 
 /**
  * Public (access-code authenticated) endpoints for external IPTV players — VLC, TiviMate, OTT
@@ -314,7 +314,7 @@ export async function registerPlaylistRoutes(app: FastifyInstance): Promise<void
     const cfg = getEpgConfig();
     if (cfg.mode === "xmltv" && cfg.url) {
       try {
-        return reply.send(await fetchXmltv(cfg.url));
+        return reply.send(await getXmltvRaw(cfg.url));
       } catch {
         /* fall through to the channel-only guide */
       }
@@ -337,7 +337,7 @@ export async function registerPlaylistRoutes(app: FastifyInstance): Promise<void
     reply.header("content-type", "application/gzip");
     const cfg = getEpgConfig();
     if (cfg.mode === "xmltv" && cfg.url) {
-      try { return reply.send(zlib.gzipSync(await fetchXmltv(cfg.url))); } catch { /* fall back to native */ }
+      try { return reply.send(zlib.gzipSync(await getXmltvRaw(cfg.url))); } catch { /* fall back to native */ }
     }
     const file = getNativeXmltvFile();
     if (file) return sendFile(reply, file);
@@ -381,19 +381,6 @@ function qualityToHeight(q: string): number | undefined {
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
-// 30-minute cache of the downloaded XMLTV text so repeated player refreshes don't re-download.
-let xmltvCache: { at: number; text: string } | null = null;
-async function fetchXmltv(url: string): Promise<string> {
-  if (xmltvCache && Date.now() - xmltvCache.at < 30 * 60 * 1000) return xmltvCache.text;
-  const safeUrl = assertSafeExternalUrl(url).toString();
-  const res = await fetch(safeUrl, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(120_000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  let buf = Buffer.from(await res.arrayBuffer());
-  if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf);
-  const text = buf.toString("utf8");
-  xmltvCache = { at: Date.now(), text };
-  return text;
-}
 
 function xmlEscape(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");

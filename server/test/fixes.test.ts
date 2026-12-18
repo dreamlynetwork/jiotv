@@ -126,3 +126,45 @@ test("fetchOffset maps EPG program title, description, poster URL, episode numbe
     globalThis.fetch = realFetch;
   }
 });
+
+test("ensureXmltvFresh automatically fetches on initial load, URL change, and stale TTL", async () => {
+  const realFetch = globalThis.fetch;
+  let fetchCount = 0;
+  let lastUrl = "";
+  const now = Date.now();
+  const fmtXmltv = (ms: number) => {
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())} +0000`;
+  };
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    fetchCount++;
+    lastUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const title = lastUrl.includes("guide2") ? "Guide Two Show" : "Guide One Show";
+    const xml = `<?xml version="1.0" encoding="UTF-8"?><tv><programme start="${fmtXmltv(now - 60_000)}" stop="${fmtXmltv(now + 30 * 60_000)}" channel="443"><title>${title}</title><desc>Auto sync test</desc></programme></tv>`;
+    return new Response(xml, { status: 200, headers: { "content-type": "application/xml" } });
+  }) as typeof fetch;
+
+  try {
+    const { ensureXmltvFresh, getXmltvEpg, getXmltvRaw } = await import("../src/jio/xmltvEpg");
+    await ensureXmltvFresh("https://epg.example.com/guide1.xml");
+    assert.equal(fetchCount, 1);
+    assert.equal(getXmltvEpg("443")[0]?.title, "Guide One Show");
+
+    // Still fresh -> cached (no extra network call)
+    await ensureXmltvFresh("https://epg.example.com/guide1.xml");
+    assert.equal(fetchCount, 1);
+
+    // URL changed -> automatically fetches the new XMLTV URL
+    const raw = await getXmltvRaw("https://epg.example.com/guide2.xml");
+    assert.equal(fetchCount, 2);
+    assert.ok(raw.includes("Guide Two Show"));
+    assert.equal(getXmltvEpg("443")[0]?.title, "Guide Two Show");
+
+    // Stale window -> automatically refreshes again
+    await ensureXmltvFresh("https://epg.example.com/guide2.xml", { maxAgeMs: 0 });
+    assert.equal(fetchCount, 3);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

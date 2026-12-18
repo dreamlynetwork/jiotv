@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Routes, Route, Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { api, type AccessCode, type Channel, type ProblemReport } from "./api";
+import { api, API_BASE, apiUrl, type AccessCode, type Channel, type ProblemReport } from "./api";
 import { WatchPage } from "./Player";
 import { GuidePage } from "./Guide";
 import {
@@ -203,11 +203,11 @@ function Channels() {
                   className="card card-hover w-full !p-4 flex flex-col items-center gap-2 aspect-[4/5] justify-center">
                   <ChannelLogo src={c.logoUrl} name={c.name} className="h-16 w-16" />
                   <div className="text-sm text-center font-medium leading-snug line-clamp-2">{c.name}</div>
-                  <div className="text-subtle text-xs text-center line-clamp-1 tabular-nums">
-                    ID {c.id} · {c.variants ? `${c.variants.length} languages` : c.group}
+                  <div className="text-subtle text-xs text-center line-clamp-1">
+                    {c.variants ? `${c.variants.length} languages` : c.group}
                   </div>
                 </button>
-                {c.channelNumber > 0 && <span className="absolute top-2 left-2 text-subtle text-xs tabular-nums">{c.channelNumber}</span>}
+                {c.channelNumber > 0 && <span className="absolute top-2 left-2 text-subtle text-xs tabular-nums">Ch {c.channelNumber}</span>}
                 <button onClick={() => toggleFav(c.id)} title="Favourite"
                   className={`absolute top-2 right-2 ${favs.has(c.id) ? "text-accent" : "text-subtle opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-opacity`}>
                   <IconStar size={18} filled={favs.has(c.id)} />
@@ -475,7 +475,9 @@ function M3uCard() {
     if (epg) p.set("epg", "1");
     if (catchup) p.set("catchup", "1");
     if (hd) p.set("hd", "1");
-    return `${location.origin}/playlist.m3u?${p.toString()}`;
+    const qs = p.toString();
+    const path = qs ? `/playlist.m3u?${qs}` : "/playlist.m3u";
+    return API_BASE ? apiUrl(path) : `${location.origin}${path}`;
   }, [code, langs, cats, quality, onlyFav, epg, catchup, hd]);
 
   const copy = async () => { try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch {} };
@@ -541,34 +543,70 @@ function M3uCard() {
 function EpgCard() {
   const [cfg, setCfg] = useState<{ mode: "native" | "xmltv"; url: string; status: string; lastSync: number; channels: number } | null>(null);
   const [url, setUrl] = useState("");
+  const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState("");
-  const load = () => api.epgConfig().then((c) => { setCfg(c); setUrl(c.url); }).catch(() => {});
-  useEffect(() => { load(); }, []);
+  const load = (syncInput = false) =>
+    api.epgConfig().then((c) => {
+      setCfg(c);
+      if (syncInput || !dirty) setUrl(c.url);
+    }).catch(() => {});
+  useEffect(() => { load(true); }, []);
+  useEffect(() => {
+    if (!cfg || cfg.mode !== "xmltv") return;
+    const ms = cfg.status === "downloading" || cfg.status === "parsing" ? 1500 : 30_000;
+    const id = window.setInterval(() => { load(false); }, ms);
+    return () => window.clearInterval(id);
+  }, [cfg?.mode, cfg?.status, dirty]);
+
   const save = async (mode: "native" | "xmltv") => {
-    setMsg(""); try { await api.setEpgConfig(mode, url); await load(); setMsg("Saved."); } catch (e: any) { setMsg(e.message); }
+    setMsg("");
+    try {
+      await api.setEpgConfig(mode, url);
+      setDirty(false);
+      await load(true);
+      setMsg(mode === "xmltv" ? "Saved — automatic refresh active." : "Saved.");
+    } catch (e: any) {
+      setMsg(e.message);
+    }
   };
   const refresh = async () => {
-    setMsg("Downloading…"); try { const r = await api.refreshEpg(); setMsg(`Loaded ${r.channels} channels.`); load(); } catch (e: any) { setMsg(e.message); }
+    setMsg("Downloading…");
+    try {
+      const r = await api.refreshEpg();
+      setMsg(`Loaded ${r.channels} channels.`);
+      await load(false);
+    } catch (e: any) {
+      setMsg(e.message);
+      await load(false);
+    }
   };
   if (!cfg) return null;
   return (
     <div className="card">
       <h3>EPG source</h3>
-      <p className="text-muted text-sm mt-1">Native = Jio’s per-channel guide. XMLTV = a downloaded guide file (.xml or .xml.gz).</p>
+      <p className="text-muted text-sm mt-1">
+        Native = Jio’s per-channel guide. XMLTV = a downloaded guide file (.xml or .xml.gz) that refreshes automatically every 30 minutes.
+      </p>
       <div className="tabs mt-3">
         <button className={`tab ${cfg.mode === "native" ? "active" : ""}`} onClick={() => save("native")}>Native</button>
         <button className={`tab ${cfg.mode === "xmltv" ? "active" : ""}`} onClick={() => save("xmltv")}>XMLTV</button>
       </div>
       <label className="text-sm text-muted mt-3 block">XMLTV URL</label>
       <div className="flex flex-wrap gap-2 mt-1">
-        <input className="input font-mono text-sm flex-1 min-w-[200px]" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/epg.xml.gz" />
+        <input
+          className="input font-mono text-sm flex-1 min-w-[200px]"
+          value={url}
+          onChange={(e) => { setUrl(e.target.value); setDirty(true); }}
+          onKeyDown={(e) => e.key === "Enter" && save(cfg.mode)}
+          placeholder="https://…/epg.xml.gz"
+        />
         <button className="btn-secondary shrink-0" onClick={() => save(cfg.mode)}>Save</button>
       </div>
       {cfg.mode === "xmltv" && (
         <div className="flex items-center gap-3 mt-3 flex-wrap">
           <button className="btn-secondary" onClick={refresh}>Refresh now</button>
           <span className="text-subtle text-xs">
-            {cfg.status}{cfg.channels ? ` · ${cfg.channels} channels` : ""}{cfg.lastSync ? ` · ${new Date(cfg.lastSync).toLocaleString()}` : ""}
+            {cfg.status}{cfg.channels ? ` · ${cfg.channels} channels` : ""}{cfg.lastSync ? ` · ${new Date(cfg.lastSync).toLocaleString()}` : ""} · auto-refresh on
           </span>
         </div>
       )}
@@ -610,13 +648,15 @@ function HttpsCard() {
   const [info, setInfo] = useState<{ httpsPort: number; hasCert: boolean } | null>(null);
   const [msg, setMsg] = useState("");
   useEffect(() => { api.https().then(setInfo).catch(() => {}); }, []);
-  const url = info ? `https://${location.hostname}:${info.httpsPort}` : "";
+  const alreadyHttps = location.protocol === "https:" && (!info || info.httpsPort === 443);
+  const url = alreadyHttps ? location.origin : (info ? `https://${location.hostname}:${info.httpsPort}` : "");
   return (
     <div className="card">
       <h3>HTTPS (for DRM channels)</h3>
       <p className="text-muted text-sm mt-1">
-        Encrypted DRM channels need a secure context in the browser. Open the HTTPS URL and accept the
-        one-time “not private” warning (self-signed certificate).
+        {alreadyHttps
+          ? "Already served over HTTPS — encrypted DRM channels can play directly in supported browsers."
+          : "Encrypted DRM channels need a secure context in the browser. Open the HTTPS URL and accept the one-time “not private” warning (self-signed certificate)."}
       </p>
       {info && (
         <div className="flex flex-wrap items-center gap-2 mt-3">
@@ -624,7 +664,9 @@ function HttpsCard() {
           <a className="btn-secondary shrink-0" href={url} target="_blank" rel="noreferrer">Open</a>
         </div>
       )}
-      <button className="btn-ghost mt-3" onClick={() => api.regenerateHttps().then((r) => setMsg(r.note)).catch((e) => setMsg(e.message))}>Regenerate certificate</button>
+      {!alreadyHttps && (
+        <button className="btn-ghost mt-3" onClick={() => api.regenerateHttps().then((r) => setMsg(r.note)).catch((e) => setMsg(e.message))}>Regenerate certificate</button>
+      )}
       {msg && <p className="text-muted text-sm mt-2">{msg}</p>}
     </div>
   );

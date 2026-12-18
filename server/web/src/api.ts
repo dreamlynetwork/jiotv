@@ -1,4 +1,10 @@
-// Thin API client for the JTV server. All requests are same-origin and rely on the admin session cookie.
+// Thin API client for the JTV server. Uses same-origin routes by default, or VITE_API_BASE when configured.
+export const API_BASE = (import.meta.env.VITE_API_BASE ?? "").replace(/\/+$/, "");
+
+export function apiUrl(path: string): string {
+  const norm = path.startsWith("/") ? path : `/${path}`;
+  return API_BASE ? `${API_BASE}${norm}` : norm;
+}
 
 export interface Channel {
   id: string;
@@ -10,6 +16,16 @@ export interface Channel {
   channelNumber: number;
 }
 
+export interface PlaybackSource {
+  name: string;
+  channelId: string;
+  isMpd: boolean;
+  manifestUrl: string;
+  hasDrm: boolean;
+  licenseKey?: string;
+  entitled: boolean;
+}
+
 export interface PlaybackInfo {
   channelId: string;
   isMpd: boolean;
@@ -17,6 +33,7 @@ export interface PlaybackInfo {
   hasDrm: boolean;
   licenseKey?: string;
   entitled: boolean;
+  sources?: PlaybackSource[];
 }
 
 export interface EpgProgram {
@@ -45,10 +62,30 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   // deleting access codes from the dashboard failed while curl (no content-type) worked.
   const headers: Record<string, string> = { ...((init?.headers as Record<string, string>) ?? {}) };
   if (init?.body != null) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, { ...init, headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as any).error ?? `HTTP ${res.status}`);
-  return data as T;
+  const res = await fetch(apiUrl(path), {
+    ...init,
+    headers,
+    credentials: API_BASE ? "include" : "same-origin",
+  });
+  const ct = (res.headers.get("content-type") ?? "").toLowerCase();
+  const isHtml = ct.includes("text/html") || ct.includes("application/xhtml+xml");
+  const text = await res.text();
+  let parsed: any = undefined;
+  if (text && !isHtml) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = undefined;
+    }
+  }
+  if (!res.ok) throw new Error(parsed?.error ?? `HTTP ${res.status}`);
+  if (isHtml) {
+    throw new Error("API returned HTML instead of JSON — check Cloudflare Pages Functions or VITE_API_BASE.");
+  }
+  if (text.trim() && parsed === undefined) {
+    throw new Error("Server returned a non-JSON response.");
+  }
+  return (parsed ?? {}) as T;
 }
 
 /** Crash / ANR report uploaded by a TV app (already redacted). */
