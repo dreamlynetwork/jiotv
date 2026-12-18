@@ -1,5 +1,6 @@
 import zlib from "node:zlib";
 import type { EpgProgram } from "./epg";
+import { assertSafeExternalUrl } from "../util/safeUrl";
 
 /**
  * Optional XMLTV EPG source. Downloads an .xml or .xml.gz guide, parses <programme> elements within a
@@ -33,7 +34,8 @@ function decodeXml(s: string): string {
 export async function refreshXmltv(url: string): Promise<void> {
   status = "downloading";
   try {
-    const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(120_000) });
+    const safeUrl = assertSafeExternalUrl(url).toString();
+    const res = await fetch(safeUrl, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(120_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     let buf = Buffer.from(await res.arrayBuffer());
     if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf); // gzip magic bytes
@@ -56,8 +58,14 @@ export async function refreshXmltv(url: string): Promise<void> {
       const title = decodeXml(/<title[^>]*>([\s\S]*?)<\/title>/.exec(body)?.[1] ?? "");
       if (!title) continue;
       const description = decodeXml(/<desc[^>]*>([\s\S]*?)<\/desc>/.exec(body)?.[1] ?? "");
+      const iconRaw = decodeXml(/<icon\b[^>]*src="([^"]+)"/i.exec(body)?.[1] ?? "");
+      const poster = /^https?:\/\//i.test(iconRaw) ? iconRaw : undefined;
+      const epRaw = /<episode-num\b[^>]*>(\d+)<\/episode-num>/i.exec(body)?.[1];
+      const episodeNum = epRaw && Number(epRaw) > 0 ? Number(epRaw) : undefined;
+      const ratingRaw = decodeXml(/<rating\b[^>]*>[\s\S]*?<value>([\s\S]*?)<\/value>[\s\S]*?<\/rating>/i.exec(body)?.[1] ?? "");
+      const rating = ratingRaw || undefined;
       const arr = map.get(ch) ?? [];
-      arr.push({ title, description, startMs: start, stopMs: stop });
+      arr.push({ title, description, startMs: start, stopMs: stop, poster, episodeNum, rating });
       map.set(ch, arr);
     }
     for (const arr of map.values()) arr.sort((a, b) => a.startMs - b.startMs);

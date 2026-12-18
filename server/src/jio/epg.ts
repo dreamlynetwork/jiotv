@@ -40,19 +40,32 @@ export async function fetchOffset(channelId: string, offset: number): Promise<Ep
     });
     if (!res.ok) return [];
     const json = (await res.json()) as any;
-    return (json.epg ?? []).map((o: any) => ({
-      title: o.showname ?? "",
-      description: o.description ?? "",
-      startMs: Number(o.startEpoch ?? 0),
-      stopMs: Number(o.endEpoch ?? 0),
-      srno: o.srno != null ? String(o.srno) : undefined,
-      showId: o.showId ?? undefined,
-      showtime: o.showtime ?? undefined,
-      catchup: !!o.isCatchupAvailable,
-      poster: typeof o.episodePoster === "string" && o.episodePoster ? POSTER_BASE + o.episodePoster : undefined,
-      episodeNum: Number(o.episode_num) > 0 ? Number(o.episode_num) : undefined,
-      rating: typeof o.pcr === "string" && o.pcr.trim() ? o.pcr.trim() : undefined,
-    })).filter((p: EpgProgram) => p.title && p.startMs > 0 && p.stopMs > 0);
+    return (json.epg ?? []).map((o: any) => {
+      const rawPoster =
+        typeof o.episodePoster === "string" && o.episodePoster.trim()
+          ? o.episodePoster.trim()
+          : typeof o.showpic === "string" && o.showpic.trim()
+            ? o.showpic.trim()
+            : "";
+      const poster = rawPoster
+        ? /^https?:\/\//i.test(rawPoster)
+          ? rawPoster
+          : POSTER_BASE + rawPoster.replace(/^\/+/, "")
+        : undefined;
+      return {
+        title: o.showname ?? "",
+        description: o.description ?? "",
+        startMs: Number(o.startEpoch ?? 0),
+        stopMs: Number(o.endEpoch ?? 0),
+        srno: o.srno != null ? String(o.srno) : undefined,
+        showId: o.showId ?? undefined,
+        showtime: o.showtime ?? undefined,
+        catchup: !!o.isCatchupAvailable,
+        poster,
+        episodeNum: Number(o.episode_num) > 0 ? Number(o.episode_num) : undefined,
+        rating: typeof o.pcr === "string" && o.pcr.trim() ? o.pcr.trim() : undefined,
+      };
+    }).filter((p: EpgProgram) => p.title && p.startMs > 0 && p.stopMs > 0);
   } catch {
     return [];
   }

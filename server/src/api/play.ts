@@ -7,6 +7,7 @@ import { getXmltvEpg, refreshXmltv, xmltvStatus } from "../jio/xmltvEpg";
 import { getEpgConfig, setEpgConfig } from "../store/settings";
 import { getFavorites, toggleFavorite, setFavorites } from "../store/db";
 import { getPlaybackInfo, proxyUpstream, proxyLicense, rewriteManifest } from "../proxy/streamProxy";
+import { assertSafeExternalUrl } from "../util/safeUrl";
 
 /**
  * Web-player endpoints (guarded by the admin session — the browser player is an admin feature; the
@@ -32,9 +33,17 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
 
   // EPG source config + XMLTV refresh.
   app.get("/api/admin/epg", { preHandler: requireAdmin }, async () => ({ ...getEpgConfig(), ...xmltvStatus() }));
-  app.post("/api/admin/epg", { preHandler: requireAdmin }, async (req) => {
+  app.post("/api/admin/epg", { preHandler: requireAdmin }, async (req, reply) => {
     const { mode, url } = (req.body ?? {}) as { mode?: "native" | "xmltv"; url?: string };
-    setEpgConfig(mode === "xmltv" ? "xmltv" : "native", url ?? "");
+    const cleanUrl = (url ?? "").trim();
+    if (cleanUrl) {
+      try {
+        assertSafeExternalUrl(cleanUrl);
+      } catch (e) {
+        return reply.code(400).send({ error: (e as Error).message });
+      }
+    }
+    setEpgConfig(mode === "xmltv" ? "xmltv" : "native", cleanUrl);
     const cfg = getEpgConfig();
     if (cfg.mode === "xmltv") refreshXmltv(cfg.url).catch(() => {}); // fire-and-forget download
     return { ok: true };
@@ -108,8 +117,14 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
           contentType.toLowerCase().includes("mpegurl") ||
           contentType.toLowerCase().includes("dash+xml");
         if (looksManifest) {
+          if (!upstream.ok) {
+            reply.code(upstream.status);
+            reply.header("content-type", contentType || "text/plain; charset=utf-8");
+            return reply.send(await upstream.text());
+          }
           const text = await upstream.text();
-          const rewritten = rewriteManifest(text, contentType, target, `/api/proxy?cid=${encodeURIComponent(cid)}&u=`);
+          const baseManifestUrl = upstream.url || target;
+          const rewritten = rewriteManifest(text, contentType, baseManifestUrl, `/api/proxy?cid=${encodeURIComponent(cid)}&u=`);
           // Always 200: we return the full rewritten document, so a pass-through 206 (which hls.js
           // rejects when it lacks a Content-Range header) would be incorrect.
           reply.code(200);

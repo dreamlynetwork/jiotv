@@ -27,6 +27,7 @@ function startSession(reply: FastifyReply) {
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
     secure,
+    ...(secure ? { partitioned: true } : {}),
   });
 }
 
@@ -103,7 +104,12 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
     const sid = (req.cookies as Record<string, string | undefined>)?.admin_session;
     if (sid) sessions.delete(sid);
     const secure = req.protocol === "https";
-    reply.clearCookie("admin_session", { path: "/", sameSite: secure ? "none" : "lax", secure });
+    reply.clearCookie("admin_session", {
+      path: "/",
+      sameSite: secure ? "none" : "lax",
+      secure,
+      ...(secure ? { partitioned: true } : {}),
+    });
     return { ok: true };
   });
 
@@ -144,7 +150,12 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   app.delete<{ Params: { code: string } }>(
     "/api/admin/codes/:code",
     { preHandler: requireAdmin },
-    async (req) => { deleteCode(req.params.code); return { ok: true }; }
+    async (req) => {
+      const code = req.params.code.trim();
+      deleteCode(code);
+      deleteCode(code.toUpperCase());
+      return { ok: true };
+    }
   );
 
   // ── HTTPS (self-signed) info + regenerate ──

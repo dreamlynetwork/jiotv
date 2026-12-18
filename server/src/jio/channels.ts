@@ -122,6 +122,10 @@ async function fetchChannelPage(url: string, categoryMap: Record<string, string>
   }
 }
 
+export function invalidateChannelsCache(): void {
+  cache = null;
+}
+
 /** Fetches v3.1 + v1.4 in parallel and merges them (mirrors the app's ChannelSources.merge). */
 export async function getChannels(force = false): Promise<Channel[]> {
   if (!force && cache && Date.now() - cache.at < CHANNEL_TTL_MS) return cache.channels;

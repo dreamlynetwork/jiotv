@@ -15,6 +15,7 @@ export interface PlaybackInfo {
   isMpd: boolean;
   manifestUrl: string;
   hasDrm: boolean;
+  licenseKey?: string;
   entitled: boolean;
 }
 
@@ -27,6 +28,9 @@ export interface EpgProgram {
   showId?: string;
   showtime?: string;
   catchup?: boolean;
+  poster?: string;
+  episodeNum?: number;
+  rating?: string;
 }
 
 export interface AccessCode {

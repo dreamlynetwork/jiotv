@@ -6,6 +6,7 @@ import { api, type Channel, type EpgProgram } from "./api";
 import { loadChannels, cardFor, cardLanguages, feedFor, pushRecent, setPrefFeedLang, type Card } from "./channels";
 import { useLangFilter } from "./lang";
 import { DateTabs, daysFromPrograms, sameDay } from "./dates";
+import { ChannelLogo, ProgramPreview } from "./ProgramVisuals";
 
 /* ── watch page (player + details + catch-up + channel list) ───────────── */
 const typing = (e: KeyboardEvent) => e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement)?.tagName ?? "");
@@ -17,7 +18,8 @@ export function WatchPage() {
   const [langs] = useLangFilter();
   useEffect(() => { loadChannels().then(setChs).catch(() => {}); }, []);
   const card = useMemo(() => cardFor(chs.cards, id), [chs, id]);
-  const name = chs.all.find((c) => c.id === id)?.name ?? card?.name ?? `Channel ${id}`;
+  const channelObj = useMemo(() => chs.all.find((c) => c.id === id) ?? card, [chs.all, card, id]);
+  const name = channelObj?.name ?? `Channel ${id}`;
   useEffect(() => { if (card) pushRecent(card.id); }, [card?.id]);
   // Zapping and the side list follow the Channels page's language filter (the playing channel always stays in).
   const list = useMemo(() => chs.cards.filter((c) => c === card || langs.size === 0 || cardLanguages(c).some((l) => langs.has(l))), [chs, langs, card]);
@@ -30,8 +32,20 @@ export function WatchPage() {
 
   useEffect(() => { setCid(id); setCatchTitle(null); setPlayingStart(null); setPrograms([]); api.epg(id).then((r) => setPrograms(r.programs)).catch(() => setPrograms([])); }, [id]);
 
-  const now = Date.now();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
   const current = useMemo(() => programs.find((p) => p.startMs <= now && p.stopMs > now), [programs, now]);
+  const activeProgram = useMemo(
+    () => (playingStart != null ? programs.find((p) => p.startMs === playingStart) ?? current : current),
+    [programs, playingStart, current]
+  );
+  const nextProgram = useMemo(() => {
+    const anchorMs = activeProgram?.startMs ?? now;
+    return programs.find((p) => p.startMs > anchorMs) ?? null;
+  }, [programs, activeProgram, now]);
   // Like the app: restart only a show that has run 2+ minutes, replayed up to a minute behind live.
   const canRestart = !catchTitle && current && now - current.startMs >= 120_000;
 
@@ -80,23 +94,26 @@ export function WatchPage() {
         <div className="min-w-0">
           <PlayerBox cid={cid} title={catchTitle ? `${name} · ${catchTitle}` : name} badge={digits} />
           <div className="card mt-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="truncate">{card?.channelNumber ? <span className="text-subtle tabular-nums mr-2">{card.channelNumber}</span> : null}{name}</h3>
-                {catchTitle ? (
-                  <p className="text-muted text-sm mt-1"><span className="badge badge-accent mr-1">CATCH-UP</span>{catchTitle}</p>
-                ) : current ? (
-                  <p className="text-muted text-sm mt-1"><span className="badge badge-error mr-1">LIVE</span>{current.title} · {fmt(current.startMs)}–{fmt(current.stopMs)}</p>
-                ) : (
-                  <p className="text-muted text-sm mt-1"><span className="badge badge-error mr-1">LIVE</span>No programme info</p>
-                )}
-                {current?.description && !catchTitle && <p className="text-subtle text-sm mt-2">{current.description}</p>}
+            {/* Live channel identity: logo, channel name, channel ID, number, language & group */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <ChannelLogo src={channelObj?.logoUrl} name={name} className="h-12 w-12" />
+                <div className="min-w-0">
+                  <h3 className="truncate leading-snug">{name}</h3>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-subtle mt-0.5 tabular-nums">
+                    <span className="font-mono">ID {id}</span>
+                    {card?.channelNumber ? <><span>·</span><span>Ch {card.channelNumber}</span></> : null}
+                    {channelObj?.language ? <><span>·</span><span>{channelObj.language}</span></> : null}
+                    {channelObj?.group ? <><span>·</span><span>{channelObj.group}</span></> : null}
+                  </div>
+                </div>
               </div>
               <div className="flex gap-2 shrink-0">
                 {canRestart && <button className="btn-secondary btn-sm" onClick={() => playCatchup(current!, Date.now() - 60_000)}>↺ Restart show</button>}
                 {catchTitle && <button className="btn-secondary btn-sm" onClick={goLive}>Go live</button>}
               </div>
             </div>
+
             {card?.variants && (
               <div className="flex flex-wrap items-center gap-1.5 mt-3">
                 <span className="text-subtle text-xs mr-1">Language</span>
@@ -106,7 +123,84 @@ export function WatchPage() {
                 ))}
               </div>
             )}
-            <p className="text-subtle text-xs mt-3 hidden md:block">Keys: ↑/↓ channel · type a number · Space pause · ←/→ 10 s · F fullscreen · M mute · P picture-in-picture</p>
+
+            {/* Live / current program preview image, title & full details */}
+            <div className="border-t border-border mt-4 pt-4 grid sm:grid-cols-[216px_1fr] gap-4 items-start">
+              <ProgramPreview
+                poster={activeProgram?.poster}
+                title={activeProgram?.title ?? catchTitle ?? name}
+                channelName={name}
+                logoUrl={channelObj?.logoUrl}
+                label={catchTitle ? "Catch-up" : "Live"}
+              />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-subtle tabular-nums">
+                  <span className={catchTitle ? "text-accent font-semibold" : "text-error font-semibold"}>
+                    {catchTitle ? "Catch-up playback" : "Live programme"}
+                  </span>
+                  {activeProgram && (
+                    <>
+                      <span>·</span>
+                      <span>{fmt(activeProgram.startMs)}–{fmt(activeProgram.stopMs)}</span>
+                      <span>·</span>
+                      <span>{Math.max(1, Math.round((activeProgram.stopMs - activeProgram.startMs) / 60000))}m</span>
+                      {activeProgram.episodeNum ? <><span>·</span><span>Ep {activeProgram.episodeNum}</span></> : null}
+                      {activeProgram.rating ? <><span>·</span><span>{activeProgram.rating}</span></> : null}
+                    </>
+                  )}
+                </div>
+                <h4 className="text-base sm:text-lg font-semibold text-fg mt-1 leading-snug">
+                  {activeProgram?.title ?? catchTitle ?? "Live broadcast"}
+                </h4>
+                <p className="text-muted text-sm mt-1.5 leading-relaxed">
+                  {activeProgram?.description || "Programme details are not listed in the current guide for this broadcast."}
+                </p>
+                {!catchTitle && activeProgram && activeProgram.stopMs > activeProgram.startMs && (
+                  <div className="progress mt-3">
+                    <div
+                      className="bar"
+                      style={{ width: `${Math.max(0, Math.min(1, (now - activeProgram.startMs) / (activeProgram.stopMs - activeProgram.startMs))) * 100}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Next program preview image & details */}
+            <div className="border-t border-border mt-4 pt-4">
+              <div className="text-xs font-medium text-subtle mb-2">Up next</div>
+              {nextProgram ? (
+                <div className="grid sm:grid-cols-[152px_1fr] gap-3.5 items-start">
+                  <ProgramPreview
+                    poster={nextProgram.poster}
+                    title={nextProgram.title}
+                    channelName={name}
+                    logoUrl={channelObj?.logoUrl}
+                    label="Next"
+                    compact
+                  />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-subtle tabular-nums">
+                      <span>{fmt(nextProgram.startMs)}–{fmt(nextProgram.stopMs)}</span>
+                      <span>·</span>
+                      <span>{Math.max(1, Math.round((nextProgram.stopMs - nextProgram.startMs) / 60000))}m</span>
+                      {nextProgram.episodeNum ? <><span>·</span><span>Ep {nextProgram.episodeNum}</span></> : null}
+                      {nextProgram.rating ? <><span>·</span><span>{nextProgram.rating}</span></> : null}
+                    </div>
+                    <div className="text-sm sm:text-base font-medium text-fg mt-0.5 leading-snug">
+                      {nextProgram.title}
+                    </div>
+                    <p className="text-muted text-xs sm:text-sm mt-1 leading-relaxed line-clamp-3">
+                      {nextProgram.description || "Upcoming broadcast details are not yet published."}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-subtle text-xs">No upcoming programme schedule available for this channel.</p>
+              )}
+            </div>
+
+            <p className="text-subtle text-xs mt-4 hidden md:block">Keys: ↑/↓ channel · type a number · Space pause · ←/→ 10 s · F fullscreen · M mute · P picture-in-picture</p>
           </div>
         </div>
 
@@ -117,7 +211,7 @@ export function WatchPage() {
             ))}
           </div>
           {side === "guide"
-            ? <ProgrammeGuide programs={programs} playingStart={playingStart} onCatchup={playCatchup} onLive={goLive} />
+            ? <ProgrammeGuide programs={programs} now={now} playingStart={playingStart} onCatchup={playCatchup} onLive={goLive} />
             : <ChannelList list={list} active={card} onPick={open} />}
         </aside>
       </div>
@@ -138,10 +232,12 @@ function ChannelList({ list, active, onPick }: { list: Card[]; active?: Card; on
             <button key={c.id} ref={on ? activeRef : undefined} onClick={() => onPick(c)}
               style={on ? { background: "var(--accent-soft)" } : undefined}
               className="w-full text-left px-3 py-2 flex items-center gap-3 border-b border-border last:border-0 hover:bg-surface-hover">
-              <span className={`w-10 shrink-0 text-xs tabular-nums ${on ? "text-accent font-medium" : "text-subtle"}`}>{c.channelNumber || ""}</span>
-              <img src={c.logoUrl} alt="" loading="lazy" className="h-8 w-8 rounded-full object-cover bg-surface-2 shrink-0"
-                onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />
-              <span className="text-sm truncate">{c.name}</span>
+              <span className={`w-10 shrink-0 text-xs tabular-nums ${on ? "text-accent font-medium" : "text-subtle"}`}>{c.channelNumber || c.id}</span>
+              <ChannelLogo src={c.logoUrl} name={c.name} className="h-8 w-8" />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm truncate">{c.name}</div>
+                <div className="text-[11px] text-subtle tabular-nums">ID {c.id}</div>
+              </div>
             </button>
           );
         })}
@@ -154,14 +250,13 @@ function fmt(ms: number) { return new Date(ms).toLocaleTimeString([], { hour: "2
 
 /** A scannable vertical programme guide with a day picker; past shows are catch-up. The row that's
  *  actually playing (live OR a selected catch-up) is highlighted, not just the on-air show. */
-function ProgrammeGuide({ programs, playingStart, onCatchup, onLive }: { programs: EpgProgram[]; playingStart: number | null; onCatchup: (p: EpgProgram) => void; onLive: () => void }) {
-  const now = Date.now();
+function ProgrammeGuide({ programs, now, playingStart, onCatchup, onLive }: { programs: EpgProgram[]; now: number; playingStart: number | null; onCatchup: (p: EpgProgram) => void; onLive: () => void }) {
   const [day, setDay] = useState(0);
   const days = useMemo(() => daysFromPrograms(programs), [programs]);
   // If the chosen day isn't in the data (e.g. after switching channels), fall back to the newest day.
   const activeDay = days.some((d) => d.key === day) ? day : (days[0]?.key ?? 0);
-  const selDate = days.find((d) => d.key === activeDay)?.date ?? new Date();
-  const dayPrograms = useMemo(() => programs.filter((p) => sameDay(p.startMs, selDate)), [programs, activeDay]);
+  const selDate = useMemo(() => days.find((d) => d.key === activeDay)?.date ?? new Date(), [days, activeDay]);
+  const dayPrograms = useMemo(() => programs.filter((p) => sameDay(p.startMs, selDate)), [programs, selDate]);
   const playingRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { playingRef.current?.scrollIntoView({ block: "center" }); }, [dayPrograms.length, activeDay, playingStart]);
 
@@ -191,15 +286,34 @@ function ProgrammeGuide({ programs, playingStart, onCatchup, onLive }: { program
               onClick={() => (isNow ? onLive() : onCatchup(p))}
               style={isActive ? { background: "var(--accent-soft)" } : undefined}
               className={`w-full text-left px-4 py-3 flex gap-3 border-b border-border last:border-0 transition-colors ${clickable ? "hover:bg-surface-hover cursor-pointer" : "opacity-55 cursor-default"}`}>
-              <div className={`w-14 shrink-0 text-sm tabular-nums ${isActive ? "text-accent font-medium" : "text-muted"}`}>{fmt(p.startMs)}</div>
+              <div className={`w-12 shrink-0 text-xs sm:text-sm tabular-nums ${isActive ? "text-accent font-medium" : "text-muted"}`}>{fmt(p.startMs)}</div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm truncate">{p.title}</span>
-                  {watchingCatchup && isActive && <span className="badge badge-accent shrink-0">▶ Playing</span>}
-                  {isNow && <span className="badge badge-accent shrink-0">ON NOW</span>}
-                  {canCatchup && !isActive && <span className="badge shrink-0">Catch-up</span>}
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="text-sm font-medium truncate">{p.title}</span>
+                      {watchingCatchup && isActive && <span className="text-xs font-medium text-accent shrink-0">Playing</span>}
+                      {isNow && <span className="text-xs font-semibold text-error shrink-0">On now</span>}
+                      {canCatchup && !isActive && <span className="text-xs text-subtle shrink-0">Catch-up</span>}
+                    </div>
+                    <div className="text-subtle text-xs mt-0.5 tabular-nums">
+                      {fmt(p.startMs)}–{fmt(p.stopMs)} · {dur}m
+                      {p.episodeNum ? ` · Ep ${p.episodeNum}` : ""}
+                      {p.rating ? ` · ${p.rating}` : ""}
+                    </div>
+                    {p.description && <p className="text-muted text-xs mt-1 line-clamp-2 leading-snug">{p.description}</p>}
+                  </div>
+                  {p.poster && (
+                    <img
+                      src={p.poster}
+                      alt={p.title}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="w-16 aspect-video rounded object-cover bg-surface-2 border border-border shrink-0"
+                      onError={(e) => ((e.currentTarget as HTMLImageElement).style.display = "none")}
+                    />
+                  )}
                 </div>
-                <div className="text-subtle text-xs mt-0.5">{fmt(p.startMs)}–{fmt(p.stopMs)} · {dur}m</div>
                 {isNow && <div className="progress mt-2"><div className="bar" style={{ width: `${prog * 100}%` }} /></div>}
               </div>
             </button>
@@ -328,7 +442,12 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
         const player: any = new shaka.Player();
         engineRef.current = { kind: "shaka", inst: player };
         await player.attach(video);
-        if (info.hasDrm) player.configure({ drm: { servers: { "com.widevine.alpha": `/api/play/${encodeURIComponent(key)}/license` } } });
+        if (info.licenseKey) {
+          const clearKeys = parseClearKeys(info.licenseKey);
+          if (Object.keys(clearKeys).length > 0) player.configure({ drm: { clearKeys } });
+        } else if (info.hasDrm) {
+          player.configure({ drm: { servers: { "com.widevine.alpha": `/api/play/${encodeURIComponent(activeCid)}/license` } } });
+        }
         player.getNetworkingEngine().registerRequestFilter((type: any, request: any) => {
           if (type === shaka.net.NetworkingEngine.RequestType.LICENSE) return;
           request.uris = request.uris.map((u: string) =>
@@ -403,18 +522,19 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
   };
   const liveGap = () => (Number.isFinite(edgeGap.current) ? edgeGap.current : 3);
   const goLiveEdge = () => { const v = videoRef.current; if (v?.seekable.length) { v.currentTime = v.seekable.end(v.seekable.length - 1) - liveGap(); v.play().catch(() => {}); } };
+  const toggleFull = () => { const el = boxRef.current; if (!el) return; document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.(); };
+  const keyActionsRef = useRef<Record<string, () => void>>({});
+  keyActionsRef.current = { " ": togglePlay, k: togglePlay, f: toggleFull, m: toggleMute, p: togglePip, arrowleft: () => seekBy(-10), arrowright: () => seekBy(10) };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Space on a focused button presses that button instead.
       if (typing(e) || (e.key === " " && (e.target as HTMLElement)?.tagName === "BUTTON")) return;
-      const k = e.key.toLowerCase();
-      const act: Record<string, () => void> = { " ": togglePlay, k: togglePlay, f: toggleFull, m: toggleMute, p: togglePip, arrowleft: () => seekBy(-10), arrowright: () => seekBy(10) };
-      if (act[k]) { e.preventDefault(); act[k](); }
+      const fn = keyActionsRef.current[e.key.toLowerCase()];
+      if (fn) { e.preventDefault(); fn(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
-  const toggleFull = () => { const el = boxRef.current; if (!el) return; document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.(); };
+  }, []);
   const pickLang = (l: string) => {
     const eng = engineRef.current; if (!eng) return;
     if (eng.kind === "shaka") eng.inst.selectAudioLanguage(l);
@@ -566,4 +686,27 @@ function hlsMessage(data: any): string {
   // channel isn't in the account's plan (a genuine media error is rare for these clear streams).
   if (data?.type === "networkError") return "Stream unavailable — the CDN returned an error (often the channel isn’t in your plan).";
   return "Playback error — couldn’t load this stream.";
+}
+
+function parseClearKeys(raw: string): Record<string, string> {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        const out: Record<string, string> = {};
+        for (const [kid, k] of Object.entries(parsed)) {
+          if (typeof k === "string" && kid && k) out[kid.toLowerCase()] = k.toLowerCase();
+        }
+        return out;
+      }
+    } catch { /* fall through to colon-separated format */ }
+  }
+  const out: Record<string, string> = {};
+  for (const pair of trimmed.split(",")) {
+    const [kid, k] = pair.trim().split(":");
+    if (kid && k) out[kid.trim().toLowerCase()] = k.trim().toLowerCase();
+  }
+  return out;
 }

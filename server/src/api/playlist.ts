@@ -11,6 +11,8 @@ import { getFavorites, hasCode, getDrmOnlyChannelIds, getStreamMode } from "../s
 import { filterPlaylistChannels, needsWidevine } from "./playlistFilter";
 import { isAuthEnabled, envServerToken, getEpgConfig } from "../store/settings";
 import { baseUrl } from "../util/baseUrl";
+import { safeEqual } from "./auth";
+import { assertSafeExternalUrl } from "../util/safeUrl";
 
 /**
  * Public (access-code authenticated) endpoints for external IPTV players — VLC, TiviMate, OTT
@@ -30,7 +32,7 @@ function codeValid(raw: string): boolean {
   if (!isAuthEnabled()) return true;
   const code = raw.trim();
   const env = envServerToken();
-  return (!!env && code === env) || hasCode(code) || hasCode(code.toUpperCase());
+  return (!!env && safeEqual(code, env)) || hasCode(code) || hasCode(code.toUpperCase());
 }
 
 function requireCode(req: FastifyRequest, reply: FastifyReply, done: () => void) {
@@ -148,10 +150,12 @@ export async function registerPlaylistRoutes(app: FastifyInstance): Promise<void
 
         const upstream = await proxyUpstream(rawId, extra.streamUrl);
         const ct = upstream.headers.get("content-type") ?? (extra.isMpd ? "application/dash+xml" : "application/vnd.apple.mpegurl");
+        if (!upstream.ok) return reply.code(upstream.status).send(`# Upstream manifest failed (HTTP ${upstream.status})`);
         const text = await upstream.text();
         const codeQ = code ? `&code=${encodeURIComponent(code)}` : "";
         const segPrefix = `${baseUrl(req)}/seg?cid=${encodeURIComponent(rawId)}${codeQ}&u=`;
-        const rewritten = rewriteManifest(text, ct, extra.streamUrl, segPrefix, maxHeight) ?? text;
+        const baseManifestUrl = upstream.url || extra.streamUrl;
+        const rewritten = rewriteManifest(text, ct, baseManifestUrl, segPrefix, maxHeight) ?? text;
         reply.header("content-type", ct);
         reply.header("x-content-type-options", "nosniff");
         reply.header("content-security-policy", "sandbox");
@@ -205,11 +209,13 @@ export async function registerPlaylistRoutes(app: FastifyInstance): Promise<void
         return reply.send(rewriteMpdForPlayer(await upstream.text(), info.manifestUrl, proxyDir));
       }
       const upstream = await proxyUpstream(key, info.manifestUrl);
+      if (!upstream.ok) return reply.code(upstream.status).send(`# Upstream manifest failed (HTTP ${upstream.status})`);
       const ct = upstream.headers.get("content-type") ?? "application/vnd.apple.mpegurl";
       const text = await upstream.text();
       const codeQ = code ? `&code=${encodeURIComponent(code)}` : "";
       const segPrefix = `${baseUrl(req)}/seg?cid=${encodeURIComponent(key)}${codeQ}&u=`;
-      const rewritten = rewriteManifest(text, ct, info.manifestUrl, segPrefix, maxHeight) ?? text;
+      const baseManifestUrl = upstream.url || info.manifestUrl;
+      const rewritten = rewriteManifest(text, ct, baseManifestUrl, segPrefix, maxHeight) ?? text;
       reply.header("content-type", "application/vnd.apple.mpegurl");
       return reply.send(rewritten);
     } catch (err) {
@@ -236,9 +242,15 @@ export async function registerPlaylistRoutes(app: FastifyInstance): Promise<void
         contentType.toLowerCase().includes("mpegurl") ||
         contentType.toLowerCase().includes("dash+xml");
       if (looksManifest) {
+        if (!upstream.ok) {
+          reply.code(upstream.status);
+          reply.header("content-type", contentType || "text/plain; charset=utf-8");
+          return reply.send(await upstream.text());
+        }
         const text = await upstream.text();
         const codeQ = code ? `&code=${encodeURIComponent(code)}` : "";
-        const rewritten = rewriteManifest(text, contentType, target, `${baseUrl(req)}/seg?cid=${encodeURIComponent(cid)}${codeQ}&u=`);
+        const baseManifestUrl = upstream.url || target;
+        const rewritten = rewriteManifest(text, contentType, baseManifestUrl, `${baseUrl(req)}/seg?cid=${encodeURIComponent(cid)}${codeQ}&u=`);
         // Always 200 — full rewritten document (a pass-through 206 without Content-Range breaks players).
         reply.code(200);
         reply.header("content-type", contentType || "application/vnd.apple.mpegurl");
@@ -373,7 +385,8 @@ function qualityToHeight(q: string): number | undefined {
 let xmltvCache: { at: number; text: string } | null = null;
 async function fetchXmltv(url: string): Promise<string> {
   if (xmltvCache && Date.now() - xmltvCache.at < 30 * 60 * 1000) return xmltvCache.text;
-  const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(120_000) });
+  const safeUrl = assertSafeExternalUrl(url).toString();
+  const res = await fetch(safeUrl, { headers: { "User-Agent": "Mozilla/5.0" }, signal: AbortSignal.timeout(120_000) });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   let buf = Buffer.from(await res.arrayBuffer());
   if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf);

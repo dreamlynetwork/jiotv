@@ -402,8 +402,17 @@ export function rewriteManifest(
   const proxyPrefix = segPrefix; // caller supplies the full prefix ending in "u="
 
   if (isMpd) {
-    if (/<BaseURL>\s*https?:\/\//i.test(body)) return body; // already absolute
-    return body.replace(/(<MPD\b[^>]*>)/i, `$1<BaseURL>${baseDir}</BaseURL>`);
+    if (!/<BaseURL\b/i.test(body)) return body.replace(/(<MPD\b[^>]*>)/i, `$1<BaseURL>${baseDir}</BaseURL>`);
+    return body.replace(/<BaseURL>([^<]*)<\/BaseURL>/gi, (m, raw: string) => {
+      const trimmed = raw.trim().replace(/&amp;/g, "&");
+      if (/^https?:\/\//i.test(trimmed)) return m;
+      try {
+        const abs = new URL(trimmed, requestedUrl).toString().replace(/&/g, "&amp;");
+        return `<BaseURL>${abs}</BaseURL>`;
+      } catch {
+        return m;
+      }
+    });
   }
 
   if (isHls) {

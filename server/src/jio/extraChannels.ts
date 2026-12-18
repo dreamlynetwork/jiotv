@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "../config";
-import type { Channel } from "./channels";
+import { invalidateChannelsCache, type Channel } from "./channels";
 
 export interface ExtraChannel {
   id: string;
@@ -959,7 +959,7 @@ function isJioStreamHost(raw: string): boolean {
   }
 }
 
-function parseM3u(content: string): ExtraChannel[] {
+function parseM3u(content: string, fallbackState = { nextId: 9000 }): ExtraChannel[] {
   const lines = content.split(/\r?\n/);
   const out: ExtraChannel[] = [];
   let name = "";
@@ -1014,7 +1014,7 @@ function parseM3u(content: string): ExtraChannel[] {
 
       const norm = normalizeNameKey(name);
       const meta = CHANNEL_METADATA[norm];
-      const channelNumber = meta?.channelId ?? (out.length + 9000);
+      const channelNumber = meta?.channelId ?? fallbackState.nextId++;
       const finalName = meta?.cleanName ?? name;
       const finalGroup = meta?.group ?? (group || "Other");
       const finalLanguage = meta?.language ?? (language || "Hindi");
@@ -1164,15 +1164,16 @@ export async function loadExtraChannels(force = false): Promise<void> {
       // fallback
     }
 
+    const fallbackState = { nextId: 9000 };
     const channels: ExtraChannel[] = [];
-    if (zeeM3uText) channels.push(...parseM3u(zeeM3uText));
-    if (sonyM3uText) channels.push(...parseM3u(sonyM3uText));
+    if (zeeM3uText) channels.push(...parseM3u(zeeM3uText, fallbackState));
+    if (sonyM3uText) channels.push(...parseM3u(sonyM3uText, fallbackState));
 
     // Fallbacks & Regional
-    channels.push(...parseM3u(EMBEDDED_ZEE_M3U));
-    channels.push(...parseM3u(EMBEDDED_SPORTS_M3U));
-    channels.push(...parseM3u(EMBEDDED_SONY_M3U));
-    channels.push(...parseM3u(EMBEDDED_REGIONAL_M3U));
+    channels.push(...parseM3u(EMBEDDED_ZEE_M3U, fallbackState));
+    channels.push(...parseM3u(EMBEDDED_SPORTS_M3U, fallbackState));
+    channels.push(...parseM3u(EMBEDDED_SONY_M3U, fallbackState));
+    channels.push(...parseM3u(EMBEDDED_REGIONAL_M3U, fallbackState));
 
     // Deduplicate by channelNumber
     const map = new Map<string, ExtraChannel>();
@@ -1186,6 +1187,7 @@ export async function loadExtraChannels(force = false): Promise<void> {
 
     extraChannelsMap = map;
     lastLoadedAt = Date.now();
+    invalidateChannelsCache();
 
     // Fetch live tokens to ensure all streams have fresh cookies
     await fetchLiveTokens();
@@ -1232,11 +1234,12 @@ export function initExtraChannels(): void {
 
   if (extraChannelsMap.size === 0) {
     // Parse embedded immediately
+    const fallbackState = { nextId: 9000 };
     const fallback = [
-      ...parseM3u(EMBEDDED_ZEE_M3U),
-      ...parseM3u(EMBEDDED_SPORTS_M3U),
-      ...parseM3u(EMBEDDED_SONY_M3U),
-      ...parseM3u(EMBEDDED_REGIONAL_M3U),
+      ...parseM3u(EMBEDDED_ZEE_M3U, fallbackState),
+      ...parseM3u(EMBEDDED_SPORTS_M3U, fallbackState),
+      ...parseM3u(EMBEDDED_SONY_M3U, fallbackState),
+      ...parseM3u(EMBEDDED_REGIONAL_M3U, fallbackState),
     ];
     for (const ch of fallback) {
       extraChannelsMap.set(String(ch.channelNumber), ch);

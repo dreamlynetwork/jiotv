@@ -9,6 +9,7 @@ import {
 } from "./Icons";
 import { useLangFilter, LanguageMenu, usePrefQuality, QualitySelect, CategoryMenu } from "./lang";
 import { loadChannels, cardLanguages, feedFor, readRecent, type Card } from "./channels";
+import { ChannelLogo } from "./ProgramVisuals";
 
 /* ── theme ─────────────────────────────────────────────────────────────── */
 function useTheme() {
@@ -200,10 +201,11 @@ function Channels() {
               <div key={c.id} className="relative group">
                 <button onClick={() => nav(`/watch/${feedFor(c)}`)}
                   className="card card-hover w-full !p-4 flex flex-col items-center gap-2 aspect-[4/5] justify-center">
-                  <img src={c.logoUrl} alt="" className="h-16 w-16 rounded-full object-cover bg-surface-2"
-                    onError={(e) => ((e.target as HTMLImageElement).style.visibility = "hidden")} />
-                  <div className="text-sm text-center leading-snug line-clamp-2">{c.name}</div>
-                  <div className="text-subtle text-xs text-center line-clamp-1">{c.variants ? `${c.variants.length} languages` : c.group}</div>
+                  <ChannelLogo src={c.logoUrl} name={c.name} className="h-16 w-16" />
+                  <div className="text-sm text-center font-medium leading-snug line-clamp-2">{c.name}</div>
+                  <div className="text-subtle text-xs text-center line-clamp-1 tabular-nums">
+                    ID {c.id} · {c.variants ? `${c.variants.length} languages` : c.group}
+                  </div>
                 </button>
                 {c.channelNumber > 0 && <span className="absolute top-2 left-2 text-subtle text-xs tabular-nums">{c.channelNumber}</span>}
                 <button onClick={() => toggleFav(c.id)} title="Favourite"
@@ -350,6 +352,7 @@ function CodesCard() {
   const [codes, setCodes] = useState<AccessCode[]>([]);
   const [name, setName] = useState(""); const [manual, setManual] = useState("");
   const [err, setErr] = useState(""); const [copied, setCopied] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
 
   const load = () => api.codes().then((r) => setCodes(r.codes)).catch(() => {});
   useEffect(() => { load(); }, []);
@@ -374,13 +377,22 @@ function CodesCard() {
                   <td>{c.name}</td>
                   <td><span className="font-mono tracking-widest">{c.code}</span></td>
                   <td className="text-right whitespace-nowrap">
-                    <button className="icon-btn !w-8 !h-8 !border-0" title="Copy" onClick={() => copy(c.code)}>{copied === c.code ? <IconCheck className="text-success" /> : <IconCopy />}</button>
-                    <button className="icon-btn !w-8 !h-8 !border-0 hover:!text-error" title="Delete" onClick={async () => {
-                      if (!confirm(`Delete code "${c.code}" (${c.name})? A TV using it will stop connecting until you give it a new code.`)) return;
-                      setErr("");
-                      try { await api.deleteCode(c.code); } catch (e: any) { setErr(e.message || "Delete failed"); }
-                      load();
-                    }}><IconTrash /></button>
+                    {confirming === c.code ? (
+                      <span className="inline-flex items-center gap-1">
+                        <button className="btn-secondary btn-sm !text-error" onClick={async () => {
+                          setErr("");
+                          setConfirming(null);
+                          try { await api.deleteCode(c.code); } catch (e: any) { setErr(e.message || "Delete failed"); }
+                          load();
+                        }}>Confirm</button>
+                        <button className="btn-ghost btn-sm" onClick={() => setConfirming(null)}>Cancel</button>
+                      </span>
+                    ) : (
+                      <>
+                        <button className="icon-btn !w-8 !h-8 !border-0" title="Copy" onClick={() => copy(c.code)}>{copied === c.code ? <IconCheck className="text-success" /> : <IconCopy />}</button>
+                        <button className="icon-btn !w-8 !h-8 !border-0 hover:!text-error" title="Delete" onClick={() => setConfirming(c.code)}><IconTrash /></button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -513,7 +525,7 @@ function M3uCard() {
       </div>
 
       <div className="mt-5">
-        <label className="text-sm text-muted">Playlist URL · <span className="text-foreground">{matchCount} channels</span></label>
+        <label className="text-sm text-muted">Playlist URL · <span className="text-fg">{matchCount} channels</span></label>
         <div className="flex flex-wrap gap-2 mt-1">
           <input className="input font-mono text-xs flex-1 min-w-[200px]" readOnly value={url} onFocus={(e) => e.target.select()} />
           <button className="btn-secondary shrink-0" onClick={copy}>{copied ? <IconCheck className="text-success" /> : <IconCopy />} {copied ? "Copied" : "Copy"}</button>
