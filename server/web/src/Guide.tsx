@@ -51,7 +51,7 @@ export function GuidePage() {
   if (!channels) return <div className="empty-state">Loading guide…</div>;
 
   return (
-    <div className="p-4 sm:p-6">
+    <div className="p-3 sm:p-5 lg:p-6 2xl:p-8 max-w-container mx-auto">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-4">
         <h2 className="shrink-0">TV guide {filtered.length > 0 && <span className="text-subtle text-base font-normal">· {filtered.length}</span>}</h2>
         {/* flex-wrap + justify-end so the controls reflow onto a new line instead of clipping off the edge. */}

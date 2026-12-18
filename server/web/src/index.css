@@ -30,6 +30,11 @@
   h2 { font-size: var(--text-2xl); font-weight: var(--weight-semibold); letter-spacing: var(--tracking-snug); line-height: var(--leading-tight); }
   h3 { font-size: var(--text-lg); font-weight: var(--weight-semibold); line-height: var(--leading-snug); }
   code, kbd, pre { font-family: var(--font-mono); }
+  /* Smart TV / 10-foot UI auto-scaling for very large 1080p/4K displays */
+  @media (min-width: 1700px) and (pointer: coarse), (min-width: 1920px) {
+    html { font-size: 17px; }
+    :focus-visible { outline: 3px solid var(--ring); outline-offset: 3px; }
+  }
 }
 
 @layer components {
@@ -114,7 +119,119 @@
   .progress { height: 4px; background: var(--surface-2); border-radius: var(--radius-full); overflow: hidden; }
   .progress > .bar { height: 100%; background: var(--accent); border-radius: inherit; transition: width var(--duration-3) var(--ease-out); }
 
-  /* Embedded player box: 16:9 normally; fill the screen in fullscreen. */
-  .player-box:fullscreen { width: 100vw; height: 100vh; border-radius: 0; }
-  .player-box:fullscreen video { object-fit: contain; }
+  /* Responsive Channel Grid: auto-adapts across Mobile, Tablet, Desktop, and Smart TV.
+     In Phone Portrait mode ONLY (< 640px and portrait), enforces a strict 3-column channel grid. */
+  .channel-grid {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  }
+  @media (max-width: 639px) and (orientation: portrait) {
+    .channel-grid {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.5rem;
+    }
+    .channel-card {
+      padding: 0.5rem 0.375rem !important;
+      aspect-ratio: 3 / 3.7 !important;
+      gap: 0.35rem !important;
+    }
+    .channel-card-logo {
+      width: 2.75rem !important;
+      height: 2.75rem !important;
+    }
+    .channel-card-name {
+      font-size: 0.72rem !important;
+      line-height: 1.2 !important;
+    }
+    .channel-card-meta,
+    .channel-card-num {
+      font-size: 0.625rem !important;
+    }
+  }
+  @media (min-width: 640px) {
+    .channel-grid {
+      gap: 0.9rem;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    }
+  }
+  @media (min-width: 1024px) {
+    .channel-grid {
+      gap: 1rem;
+      grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+    }
+  }
+  @media (min-width: 1536px) {
+    .channel-grid {
+      gap: 1.25rem;
+      grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+    }
+  }
+
+  /* Player side / bottom channel selector: 3-column grid in phone portrait only, clean column list on wider screens */
+  .watch-channel-list {
+    display: flex;
+    flex-direction: column;
+  }
+  .watch-channel-item {
+    width: 100%;
+    text-align: left;
+    padding: 0.5rem 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+  .watch-channel-item:last-child { border-bottom: 0; }
+  .watch-channel-item:hover { background: var(--surface-hover); }
+
+  @media (max-width: 639px) and (orientation: portrait) {
+    .watch-channel-list {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.5rem;
+      padding: 0.5rem;
+    }
+    .watch-channel-item {
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 0.35rem;
+      padding: 0.6rem 0.35rem;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface-2);
+    }
+    .watch-channel-item:last-child { border-bottom: 1px solid var(--border); }
+  }
+
+  /* Embedded player box: auto-fits landscape phones cleanly; fills viewport in fullscreen without overriding zoomMode. */
+  @media (orientation: landscape) and (max-height: 560px) {
+    .player-box:not(:fullscreen):not(:-webkit-full-screen) {
+      max-height: calc(100dvh - 5rem);
+      margin-inline: auto;
+    }
+  }
+  .player-box:fullscreen,
+  .player-box:-webkit-full-screen {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    aspect-ratio: auto;
+    border-radius: 0;
+  }
+  .player-box:fullscreen .player-hud-top,
+  .player-box:-webkit-full-screen .player-hud-top {
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+    padding-inline: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+  .player-box:fullscreen .player-hud-bottom,
+  .player-box:-webkit-full-screen .player-hud-bottom {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+    padding-inline: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
+  }
+  .player-box[data-zoom="fill"] video { object-fit: fill; }
+  .player-box[data-zoom="cover"] video { object-fit: cover; }
+  .player-box[data-zoom="contain"] video { object-fit: contain; }
 }

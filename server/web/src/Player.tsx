@@ -69,15 +69,15 @@ export function WatchPage() {
     open(list[(idx + 1) % list.length]);
   }, [list, currentChannelIndex, open]);
 
-  // Remote-style keys: ↑/↓ or PgUp/PgDn change channel, digits jump to a channel number.
+  // Remote & Smart TV keys: ↑/↓, PgUp/PgDn, ChannelUp/Down change channel; digits jump to a channel number.
   const [digits, setDigits] = useState("");
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (typing(e) || !list.length) return;
-      if (e.key === "ArrowUp" || e.key === "PageUp") {
+      if (e.key === "ArrowUp" || e.key === "PageUp" || e.key === "ChannelUp" || e.key === "MediaTrackPrevious") {
         e.preventDefault();
         prevChannel();
-      } else if (e.key === "ArrowDown" || e.key === "PageDown") {
+      } else if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === "ChannelDown" || e.key === "MediaTrackNext") {
         e.preventDefault();
         nextChannel();
       } else if (/^[0-9]$/.test(e.key)) setDigits((d) => (d + e.key).slice(-4));
@@ -101,13 +101,15 @@ export function WatchPage() {
   const pickSide = (s: "guide" | "channels") => { setSide(s); try { localStorage.setItem("watchSide", s); } catch {} };
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto">
-      <button className="btn-ghost btn-sm mb-4" onClick={() => nav("/channels")}>← Channels</button>
-      <div className="grid lg:grid-cols-[1fr_360px] gap-6 items-start">
+    <div className="p-3 sm:p-5 lg:p-6 2xl:p-8 max-w-container mx-auto">
+      <button className="btn-ghost btn-sm mb-3 sm:mb-4" onClick={() => nav("/channels")}>← Channels</button>
+      <div className="grid gap-4 lg:gap-6 items-start lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_390px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
         <div className="min-w-0">
           <PlayerBox
             cid={cid}
             title={catchTitle ? `${name} · ${catchTitle}` : name}
+            logoUrl={channelObj?.logoUrl}
+            channelNumber={channelObj?.channelNumber || card?.channelNumber}
             badge={digits}
             prevChannel={list.length > 1 ? prevChannel : undefined}
             nextChannel={list.length > 1 ? nextChannel : undefined}
@@ -237,24 +239,24 @@ export function WatchPage() {
   );
 }
 
-/** The channel list beside the player (tablet-style): click to zap without leaving the page. */
+/** The channel column beside/below the player: 3-column grid on phone portrait, column list on wider screens. */
 function ChannelList({ list, active, onPick }: { list: Card[]; active?: Card; onPick: (c: Card) => void }) {
   const activeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { activeRef.current?.scrollIntoView({ block: "center" }); }, [active?.id]);
   return (
     <div className="card !p-0 overflow-hidden">
-      <div className="max-h-[66vh] overflow-y-auto">
+      <div className="max-h-[66vh] overflow-y-auto watch-channel-list">
         {list.map((c) => {
           const on = c === active;
           return (
             <button key={c.id} ref={on ? activeRef : undefined} onClick={() => onPick(c)}
               style={on ? { background: "var(--accent-soft)" } : undefined}
-              className="w-full text-left px-3 py-2 flex items-center gap-3 border-b border-border last:border-0 hover:bg-surface-hover">
-              <ChannelLogo src={c.logoUrl} name={c.name} className="h-8 w-8" />
-              <div className="min-w-0 flex-1">
-                <div className="text-sm truncate">{c.name}</div>
+              className="watch-channel-item min-w-0">
+              <ChannelLogo src={c.logoUrl} name={c.name} className="h-10 w-10 sm:h-8 sm:w-8" />
+              <div className="min-w-0 flex-1 w-full">
+                <div className="text-xs sm:text-sm font-medium line-clamp-2 sm:truncate">{c.name}</div>
                 {c.channelNumber > 0 && (
-                  <div className={`text-[11px] tabular-nums ${on ? "text-accent font-medium" : "text-subtle"}`}>
+                  <div className={`text-[10px] sm:text-[11px] tabular-nums mt-0.5 ${on ? "text-accent font-medium" : "text-subtle"}`}>
                     Ch {c.channelNumber}
                   </div>
                 )}
@@ -387,12 +389,16 @@ function unlockOrientation(): void {
 function PlayerBox({
   cid,
   title,
+  logoUrl,
+  channelNumber,
   badge,
   prevChannel,
   nextChannel,
 }: {
   cid: string;
   title: string;
+  logoUrl?: string;
+  channelNumber?: number;
   badge?: string;
   prevChannel?: () => void;
   nextChannel?: () => void;
@@ -401,6 +407,7 @@ function PlayerBox({
   const videoRef = useRef<HTMLVideoElement>(null);
   const engineRef = useRef<{ kind: "shaka" | "hls" | "native"; inst: any } | null>(null);
   const hideTimer = useRef<number | undefined>(undefined);
+  const flashTimer = useRef<number | undefined>(undefined);
   const playTokenRef = useRef(0);
   const backupSourcesRef = useRef<PlaybackSource[]>([]);
 
@@ -412,6 +419,7 @@ function PlayerBox({
   const [volume, setVolume] = useState(1);
   const [controls, setControls] = useState(true);
   const [menu, setMenu] = useState(false);
+  const [hudFlash, setHudFlash] = useState<string | null>(null);
   const [zoomMode, setZoomMode] = useState<ZoomMode>(readZoomMode);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentBackupSources, setCurrentBackupSources] = useState<PlaybackSource[]>([]);
@@ -695,11 +703,20 @@ function PlayerBox({
     };
   }, []);
 
+  const showFlash = useCallback((text: string) => {
+    setHudFlash(text);
+    window.clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setHudFlash(null), 1400);
+  }, []);
+
   const nudge = useCallback(() => {
     setControls(true); window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => { setControls(false); setMenu(false); }, 3000);
+    hideTimer.current = window.setTimeout(() => { setControls(false); setMenu(false); }, 3200);
   }, []);
-  useEffect(() => () => window.clearTimeout(hideTimer.current), []);
+  useEffect(() => () => {
+    window.clearTimeout(hideTimer.current);
+    window.clearTimeout(flashTimer.current);
+  }, []);
 
   useEffect(() => {
     const v = videoRef.current;
@@ -738,6 +755,7 @@ function PlayerBox({
   const pickZoom = (mode: ZoomMode) => {
     setZoomMode(mode);
     try { localStorage.setItem("zoomMode", mode); } catch {}
+    showFlash(`View: ${mode}`);
     nudge();
   };
   const cycleZoom = () => {
@@ -814,39 +832,94 @@ function PlayerBox({
     setCurQuality(q.height); setMenu(false);
   };
 
+  const activeSource = currentBackupSources[currentBackupIndex];
+  const altSourceIndex = currentBackupSources.findIndex((_, i) => i !== currentBackupIndex);
+
   return (
-    <div ref={boxRef} className={`player-box relative bg-black overflow-hidden ${isFullscreen ? "w-screen h-screen rounded-none" : "w-full aspect-video rounded-lg"}`}
-      onMouseMove={nudge} onMouseLeave={() => setControls(false)} style={{ cursor: controls ? "default" : "none" }}>
+    <div ref={boxRef} data-zoom={zoomMode} className={`player-box relative bg-black overflow-hidden border border-border/60 shadow-lg ${isFullscreen ? "w-full h-full rounded-none border-0" : "w-full aspect-video rounded-xl"}`}
+      onMouseMove={nudge} onTouchStart={nudge} onMouseLeave={() => setControls(false)} style={{ cursor: controls ? "default" : "none" }}>
       <video ref={videoRef} className={`absolute inset-0 h-full w-full ${ZOOM_CLASS[zoomMode]}`} autoPlay playsInline onClick={togglePlay} />
 
-      {/* title (top) */}
-      <div className={`absolute inset-x-0 top-0 p-3 bg-gradient-to-b from-black/70 to-transparent text-white text-sm font-medium truncate transition-opacity ${controls ? "opacity-100" : "opacity-0"}`}>{title}</div>
+      {/* New model top HUD bar: channel logo, name, Ch number, active source & zoom mode */}
+      <div className={`player-hud-top absolute inset-x-0 top-0 px-3 py-2.5 sm:px-4 sm:py-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex items-center justify-between gap-3 transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
+        <div className="flex items-center gap-2.5 min-w-0">
+          {logoUrl && <ChannelLogo src={logoUrl} name={title} className="h-8 w-8 sm:h-9 sm:w-9 border-white/25 bg-black/50" />}
+          <div className="min-w-0">
+            <div className="text-white text-sm sm:text-base font-semibold truncate leading-tight">{title}</div>
+            <div className="flex items-center gap-2 text-[11px] text-white/75 tabular-nums">
+              {channelNumber ? <span>Ch {channelNumber}</span> : null}
+              {activeSource && <span>{channelNumber ? "· " : ""}{activeSource.name}</span>}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-white/15 border border-white/15 text-[11px] font-medium text-white/90 capitalize">
+            {zoomMode}
+          </span>
+        </div>
+      </div>
 
-      {badge && <div className="absolute top-3 right-3 px-3 py-1 rounded-md bg-black/70 text-white text-2xl font-semibold tabular-nums">{badge}<span className="animate-pulse">_</span></div>}
+      {badge && <div className="absolute top-3 right-3 px-3 py-1 rounded-md bg-black/80 border border-white/20 text-white text-2xl font-semibold tabular-nums">{badge}<span className="animate-pulse">_</span></div>}
+
+      {hudFlash && (
+        <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 px-3 py-1 rounded bg-black/80 border border-white/20 text-white text-xs font-medium capitalize shadow-md">
+          {hudFlash}
+        </div>
+      )}
 
       {/* center state */}
       <div className="absolute inset-0 grid place-items-center pointer-events-none">
-        {loading && !error && <div className="h-9 w-9 rounded-full border-2 border-white/30 border-t-white animate-spin" />}
+        {loading && !error && <div className="h-10 w-10 rounded-full border-2 border-white/25 border-t-white animate-spin" />}
+        {!loading && !error && paused && controls && (
+          <button
+            type="button"
+            onClick={togglePlay}
+            aria-label="Resume playback"
+            className="pointer-events-auto h-14 w-14 sm:h-16 sm:w-16 rounded-full bg-black/65 border border-white/25 text-white grid place-items-center hover:bg-black/80 transition-transform hover:scale-105"
+          >
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+          </button>
+        )}
         {error && (
           <div className="card bg-surface max-w-sm mx-3 text-center pointer-events-auto">
             <div className={`font-semibold text-sm ${notEntitled ? "text-warning" : "text-error"}`}>{error}</div>
             {(() => {
-              // Suppress the generic hint when the message already explains itself (unavailable / blocked
-              // / catch-up / needs-https / not-in-plan), so we don't wrongly blame DRM/L1.
               if (notEntitled)
                 return <p className="text-muted text-xs mt-2">Jio returned a paywall fallback for this channel — your account doesn’t have the pack that includes it. Free/subscribed channels play fine.</p>;
               if (/unavailable|blocked|not in your|isn’t (in|available)|catch-up|secure connection|https:\/\/|404|plan/i.test(error ?? ""))
-                return null; // message is self-explanatory
+                return null;
               if (location.protocol !== "https:" && location.hostname !== "localhost")
                 return <p className="text-muted text-xs mt-2">For DRM channels, open the server’s https:// URL (Account → HTTPS).</p>;
               return <p className="text-muted text-xs mt-2">Couldn’t play this stream. If it’s a DRM channel, open the server’s https:// URL; otherwise the channel may be temporarily down on Jio’s side.</p>;
             })()}
+            <div className="flex flex-wrap items-center justify-center gap-2 mt-3">
+              <button
+                type="button"
+                className="btn-secondary btn-sm"
+                onClick={() => void loadSource(currentBackupIndex, { allowAutoFallback: false, allowHdDrop: false })}
+              >
+                Retry
+              </button>
+              {altSourceIndex >= 0 && (
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  onClick={() => {
+                    const alt = currentBackupSources[altSourceIndex];
+                    if (alt) showFlash(`Source: ${alt.name}`);
+                    void loadSource(altSourceIndex, { allowAutoFallback: false, allowHdDrop: false });
+                  }}
+                >
+                  Switch to {currentBackupSources[altSourceIndex].name}
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      {/* controls (bottom) */}
-      <div className={`absolute inset-x-0 bottom-0 flex flex-col gap-1.5 p-2.5 sm:p-3 bg-gradient-to-t from-black/80 to-transparent transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
+      {/* controls (bottom docked new model bar) */}
+      <div className={`player-hud-bottom absolute inset-x-0 bottom-0 flex flex-col gap-2 px-2.5 py-2.5 sm:px-4 sm:py-3 bg-gradient-to-t from-black/95 via-black/65 to-transparent transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
         {/* Seek bar — catch-up only (live HLS reports a short DVR window we must NOT expose as a scrubber). */}
         {isCatchup && duration > 0 && (
           <div className="flex items-center gap-2 text-white text-[11px] tabular-nums">
@@ -857,57 +930,59 @@ function PlayerBox({
             <span>{fmtDur(duration)}</span>
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
-          {prevChannel && (
+        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
+          <div className="flex items-center gap-0.5 sm:gap-1">
+            {prevChannel && (
+              <button
+                type="button"
+                className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15"
+                onClick={prevChannel}
+                title="Previous channel (↑)"
+                aria-label="Previous channel"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></svg>
+              </button>
+            )}
             <button
               type="button"
-              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
-              onClick={prevChannel}
-              title="Previous channel (↑)"
-              aria-label="Previous channel"
+              className="text-white w-9 h-9 md:w-9 md:h-9 grid place-items-center rounded-md bg-white/15 hover:bg-white/25"
+              onClick={togglePlay}
+              title={paused ? "Play" : "Pause"}
+              aria-label={paused ? "Play" : "Pause"}
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></svg>
+              {paused ? <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                      : <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>}
             </button>
-          )}
-          <button
-            type="button"
-            className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
-            onClick={togglePlay}
-            title={paused ? "Play" : "Pause"}
-            aria-label={paused ? "Play" : "Pause"}
-          >
-            {paused ? <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
-                    : <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>}
-          </button>
-          {nextChannel && (
+            {nextChannel && (
+              <button
+                type="button"
+                className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15"
+                onClick={nextChannel}
+                title="Next channel (↓)"
+                aria-label="Next channel"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
+              </button>
+            )}
             <button
               type="button"
-              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
-              onClick={nextChannel}
-              title="Next channel (↓)"
-              aria-label="Next channel"
+              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15"
+              onClick={toggleMute}
+              title="Mute (M)"
+              aria-label="Mute"
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
+              {muted || volume === 0 ? <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3L19 9.5 17.5 8 15 10.5 12.5 8 11 9.5 13.5 12 11 14.5 12.5 16 15 13.5 17.5 16 19 14.5z" /></svg>
+                                   : <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13 3a4 4 0 0 0-2-3.5v7A4 4 0 0 0 16 12z" /></svg>}
             </button>
-          )}
-          <button
-            type="button"
-            className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
-            onClick={toggleMute}
-            title="Mute (M)"
-            aria-label="Mute"
-          >
-            {muted || volume === 0 ? <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3L19 9.5 17.5 8 15 10.5 12.5 8 11 9.5 13.5 12 11 14.5 12.5 16 15 13.5 17.5 16 19 14.5z" /></svg>
-                                 : <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13 3a4 4 0 0 0-2-3.5v7A4 4 0 0 0 16 12z" /></svg>}
-          </button>
-          <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => onVolInput(Number(e.target.value))} className="hidden sm:block w-16 md:w-20 accent-white" title="Volume" aria-label="Volume" />
-          {!isCatchup && !loading && !error && (
-            <button onClick={goLiveEdge} title="Back to live" disabled={atLive}
-              className={`ml-0.5 px-2 h-7 rounded text-[11px] font-semibold tracking-wide ${atLive ? "text-white cursor-default" : "bg-white/20 text-white hover:bg-white/30"}`}>
-              <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle ${atLive ? "bg-red-500" : "bg-white/60"}`} />
-              {atLive ? "LIVE" : `−${Math.round(lag)}s · Go live`}
-            </button>
-          )}
+            <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => onVolInput(Number(e.target.value))} className="hidden md:block w-16 lg:w-20 accent-white" title="Volume" aria-label="Volume" />
+            {!isCatchup && !loading && !error && (
+              <button onClick={goLiveEdge} title="Back to live" disabled={atLive}
+                className={`ml-0.5 px-2 h-7 rounded-md text-[11px] font-semibold tracking-wide ${atLive ? "text-white cursor-default" : "bg-white/20 text-white hover:bg-white/30"}`}>
+                <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle ${atLive ? "bg-error" : "bg-white/60"}`} />
+                {atLive ? "LIVE" : `−${Math.round(lag)}s · Go live`}
+              </button>
+            )}
+          </div>
           <div className="ml-auto flex flex-wrap items-center gap-1 sm:gap-1.5">
             {currentBackupSources.length > 0 && (
               <select
@@ -917,13 +992,17 @@ function PlayerBox({
                 value={currentBackupIndex}
                 onChange={(e) => {
                   const idx = Number(e.target.value);
-                  if (!Number.isNaN(idx)) void loadSource(idx, { allowAutoFallback: false, allowHdDrop: false });
+                  if (!Number.isNaN(idx)) {
+                    const target = currentBackupSources[idx];
+                    if (target) showFlash(`Source: ${target.name}`);
+                    void loadSource(idx, { allowAutoFallback: false, allowHdDrop: false });
+                  }
                   nudge();
                 }}
-                className="h-7 rounded bg-black/55 border border-white/20 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/75"
+                className="h-7 rounded-md bg-black/70 border border-white/25 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/85"
               >
                 {currentBackupSources.map((source, i) => (
-                  <option key={`${source.channelId}-${i}`} value={i} className="bg-neutral-900 text-white">
+                  <option key={`${source.channelId}-${i}`} value={i} className="bg-surface text-fg">
                     {source.name}
                   </option>
                 ))}
@@ -941,10 +1020,10 @@ function PlayerBox({
                   if (found) pickQuality(found);
                   nudge();
                 }}
-                className="h-7 rounded bg-black/55 border border-white/20 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/75"
+                className="h-7 rounded-md bg-black/70 border border-white/25 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/85"
               >
                 {qualities.map((q) => (
-                  <option key={String(q.height)} value={String(q.height)} className="bg-neutral-900 text-white">
+                  <option key={String(q.height)} value={String(q.height)} className="bg-surface text-fg">
                     {q.label}
                   </option>
                 ))}
@@ -960,10 +1039,10 @@ function PlayerBox({
                   pickLang(e.target.value);
                   nudge();
                 }}
-                className="h-7 rounded bg-black/55 border border-white/20 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/75"
+                className="h-7 rounded-md bg-black/70 border border-white/25 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/85"
               >
                 {audioLangs.map((l) => (
-                  <option key={l} value={l} className="bg-neutral-900 text-white">
+                  <option key={l} value={l} className="bg-surface text-fg">
                     {langName(l)}
                   </option>
                 ))}
@@ -971,7 +1050,7 @@ function PlayerBox({
             )}
             <button
               type="button"
-              className="text-white/95 hover:text-white px-2 h-7 rounded bg-white/15 hover:bg-white/25 text-[11px] font-medium whitespace-nowrap transition-colors"
+              className="text-white/95 hover:text-white px-2 h-7 rounded-md bg-white/15 border border-white/15 hover:bg-white/25 text-[11px] font-medium whitespace-nowrap transition-colors"
               onClick={cycleZoom}
               title={`Change View · ${zoomMode} (Z)`}
             >
@@ -980,7 +1059,7 @@ function PlayerBox({
             <div className="relative">
               <button
                 type="button"
-                className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
+                className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15"
                 onClick={() => setMenu((m) => !m)}
                 title="Settings (Audio, quality & zoom)"
                 aria-label="Settings"
@@ -988,7 +1067,7 @@ function PlayerBox({
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1A2 2 0 1 1 6.9 4l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 20.9 6l-.1.1a1.7 1.7 0 0 0-.3 1.9V8a1.7 1.7 0 0 0 1.5 1H22a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
               </button>
               {menu && (
-                <div className="absolute bottom-10 right-0 w-48 card !p-2 bg-surface shadow-lg">
+                <div className="absolute bottom-10 right-0 w-48 card !p-2 bg-surface shadow-lg z-20">
                   {audioLangs.length > 1 && (<div className="mb-2"><div className="text-subtle text-xs px-2 py-1">Audio</div>
                     {audioLangs.map((l) => <button key={l} onClick={() => pickLang(l)} className={`block w-full text-left px-2 py-1.5 rounded-md text-sm ${curLang === l ? "text-accent" : "hover:bg-surface-hover"}`}>{langName(l)}</button>)}</div>)}
                   {qualities.length > 1 && (<div className="mb-2"><div className="text-subtle text-xs px-2 py-1">Quality</div>
@@ -1003,14 +1082,14 @@ function PlayerBox({
               )}
             </div>
             {document.pictureInPictureEnabled && (
-              <button type="button" className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15" onClick={togglePiP} title="Picture-in-picture (P)" aria-label="Picture in picture">
+              <button type="button" className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15" onClick={togglePiP} title="Picture-in-picture (P)" aria-label="Picture in picture">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2" /><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" /></svg>
               </button>
             )}
             <button
               id="fullscreenBtn"
               type="button"
-              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded hover:bg-white/15"
+              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15"
               onClick={unifiedFullscreen}
               title={isFullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)"}
               aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}

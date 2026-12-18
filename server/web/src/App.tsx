@@ -183,8 +183,8 @@ function Channels() {
       <section className="flex-1 min-w-0 overflow-y-auto">
         {/* Solid (not backdrop-blur): a backdrop-filter ancestor becomes the containing block for
             position:fixed, which would break the mobile language bottom-sheet's bottom anchoring. */}
-        <div className="sticky top-0 z-10 bg-bg border-b border-border px-4 sm:px-6 py-3 flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 min-w-[150px] max-w-sm">
+        <div className="sticky top-0 z-10 bg-bg border-b border-border px-3 sm:px-6 lg:px-8 py-3 flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 min-w-[140px] max-w-sm">
             <IconSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-subtle" size={16} />
             <input className="input pl-9" placeholder="Search name or number…" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
@@ -196,21 +196,21 @@ function Channels() {
         {filtered.length === 0 ? (
           <div className="empty-state">{group === FAV ? "No favourites yet — hover a channel and tap the star." : "No channels match."}</div>
         ) : (
-          <div className="grid gap-3 sm:gap-4 p-4 sm:p-6" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))" }}>
+          <div className="channel-grid p-3 sm:p-5 lg:p-6 2xl:p-8 max-w-container mx-auto">
             {filtered.map((c) => (
-              <div key={c.id} className="relative group">
+              <div key={c.id} className="relative group min-w-0">
                 <button onClick={() => nav(`/watch/${feedFor(c)}`)}
-                  className="card card-hover w-full !p-4 flex flex-col items-center gap-2 aspect-[4/5] justify-center">
-                  <ChannelLogo src={c.logoUrl} name={c.name} className="h-16 w-16" />
-                  <div className="text-sm text-center font-medium leading-snug line-clamp-2">{c.name}</div>
-                  <div className="text-subtle text-xs text-center line-clamp-1">
+                  className="card card-hover channel-card w-full !p-4 flex flex-col items-center gap-2 aspect-[4/5] justify-center min-w-0">
+                  <ChannelLogo src={c.logoUrl} name={c.name} className="channel-card-logo h-16 w-16" />
+                  <div className="channel-card-name text-sm text-center font-medium leading-snug line-clamp-2 w-full px-0.5">{c.name}</div>
+                  <div className="channel-card-meta text-subtle text-xs text-center line-clamp-1 w-full">
                     {c.variants ? `${c.variants.length} languages` : c.group}
                   </div>
                 </button>
-                {c.channelNumber > 0 && <span className="absolute top-2 left-2 text-subtle text-xs tabular-nums">Ch {c.channelNumber}</span>}
+                {c.channelNumber > 0 && <span className="channel-card-num absolute top-1.5 left-2 sm:top-2 text-subtle text-xs tabular-nums">Ch {c.channelNumber}</span>}
                 <button onClick={() => toggleFav(c.id)} title="Favourite"
-                  className={`absolute top-2 right-2 ${favs.has(c.id) ? "text-accent" : "text-subtle opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-opacity`}>
-                  <IconStar size={18} filled={favs.has(c.id)} />
+                  className={`absolute top-1.5 right-1.5 sm:top-2 sm:right-2 ${favs.has(c.id) ? "text-accent" : "text-subtle opacity-0 group-hover:opacity-100 focus-visible:opacity-100"} transition-opacity`}>
+                  <IconStar size={17} filled={favs.has(c.id)} />
                 </button>
               </div>
             ))}

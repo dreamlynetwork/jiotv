@@ -25,7 +25,7 @@ export function ChannelLogo({
 
   return (
     <div
-      className={`${className} rounded-full bg-surface-2 border border-border overflow-hidden shrink-0 grid place-items-center select-none`}
+      className={`${className} bg-surface-2 border border-border overflow-hidden shrink-0 grid place-items-center select-none p-0.5`}
     >
       {src && !failed ? (
         <img
@@ -33,7 +33,7 @@ export function ChannelLogo({
           alt={name}
           loading="lazy"
           referrerPolicy="no-referrer"
-          className="h-full w-full object-cover"
+          className="h-full w-full object-contain"
           onError={() => setFailed(true)}
         />
       ) : (
