@@ -21,7 +21,13 @@ function startSession(reply: FastifyReply) {
   // `secure` only when the browser reached us over https (directly, or via a trusted proxy's
   // X-Forwarded-Proto) — a plain-http LAN install must still be able to sign in.
   const secure = reply.request.protocol === "https";
-  reply.setCookie("admin_session", sid, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 7, secure });
+  reply.setCookie("admin_session", sid, {
+    httpOnly: true,
+    sameSite: secure ? "none" : "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 7,
+    secure,
+  });
 }
 
 /** Per-IP limits for brute-forceable / Jio-touching endpoints (see server.ts for the plugin setup). */
@@ -96,7 +102,8 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/admin/logout", async (req, reply) => {
     const sid = (req.cookies as Record<string, string | undefined>)?.admin_session;
     if (sid) sessions.delete(sid);
-    reply.clearCookie("admin_session", { path: "/", secure: req.protocol === "https" });
+    const secure = req.protocol === "https";
+    reply.clearCookie("admin_session", { path: "/", sameSite: secure ? "none" : "lax", secure });
     return { ok: true };
   });
 

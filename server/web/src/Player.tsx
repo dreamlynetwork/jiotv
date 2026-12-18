@@ -254,17 +254,20 @@ function PlayerBox({ cid, title, badge }: { cid: string; title: string; badge?: 
     setDuration(0); setPosition(0); setBehind(0); edgeGap.current = Infinity;
 
     let key = cid;
-    const proxied = (u: string) => `/api/proxy?cid=${encodeURIComponent(key)}&u=${encodeURIComponent(u)}`;
+    let activeCid = cid;
+    const proxied = (u: string) => `/api/proxy?cid=${encodeURIComponent(activeCid)}&u=${encodeURIComponent(u)}`;
 
     async function start() {
       const video = videoRef.current; if (!video) return;
       let info;
       if (/^\d+$/.test(cid) && hdFailed !== cid && (await widevineOk())) key = `hd.${cid}`;
+      activeCid = key;
       if (cancelled) return;
       const hdTry = key !== cid;
       const dropHd = () => { if (!cancelled) setHdFailed(cid); };
-      try { info = await api.playInfo(key); } catch (e: any) { if (!cancelled) { setError(e?.message ?? "Failed to start playback"); setLoading(false); } return; }
+      try { info = await api.playInfo(key); } catch (e: any) { if (hdTry) { dropHd(); return; } if (!cancelled) { setError(e?.message ?? "Failed to start playback"); setLoading(false); } return; }
       if (cancelled) return;
+      activeCid = info.channelId || key;
       // Jio handed back a paywall fallback — the account isn't subscribed to this channel.
       if (!info.entitled) { setNotEntitled(true); setError("Not in your JioTV subscription"); setLoading(false); return; }
 

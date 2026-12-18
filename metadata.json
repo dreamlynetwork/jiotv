@@ -1,0 +1,8 @@
+{
+  "name": "JTV Server",
+  "description": "JTV companion server — credential broker, streaming proxy, and web player",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

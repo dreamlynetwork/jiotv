@@ -1,0 +1,16 @@
+{
+  "name": "jiotv-workspace",
+  "version": "1.5.7",
+  "private": true,
+  "workspaces": [
+    "server",
+    "server/web"
+  ],
+  "scripts": {
+    "dev": "npm --prefix server/web run build && npm --prefix server run start:dev",
+    "build": "npm --prefix server/web run build && npm --prefix server run build",
+    "start": "npm --prefix server run start",
+    "lint": "npm --prefix server run typecheck && npm --prefix server/web run typecheck",
+    "test": "npm --prefix server run test"
+  }
+}

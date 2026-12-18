@@ -231,7 +231,32 @@ export function isJioUpstream(raw: string): boolean {
     h.endsWith(".pages.dev") ||
     h.endsWith(".cloudfront.net") ||
     h.endsWith(".allinonereborn2.online") ||
-    h === "githubusercontent.com" || h.endsWith(".githubusercontent.com")
+    h === "fta.ektv.in" ||
+    h === "cdn.pishow.tv" ||
+    h === "ottlive.co.in" || h.endsWith(".ottlive.co.in") ||
+    h === "mumbai-edge.smartplaytv.in" ||
+    h.endsWith(".akamaized.net") ||
+    h.endsWith(".yuppcdn.net") ||
+    h.endsWith(".vgcdn.net") ||
+    h.endsWith(".tangotv.in") ||
+    h.endsWith(".planetcast.in") ||
+    h.endsWith(".5centscdn.com") ||
+    h.endsWith(".wmncdn.net") ||
+    h.endsWith(".anandmedia.net") ||
+    h.endsWith(".logichost.in") ||
+    h === "online.wayanadvision.in" ||
+    h.endsWith(".streamhoster.com") ||
+    h === "live.skystream.in" ||
+    h === "iptv.mediavisionlive.in" ||
+    h === "githubusercontent.com" || h.endsWith(".githubusercontent.com") ||
+    h.endsWith(".rajtv.tv") ||
+    h.endsWith(".massstream.net") ||
+    h.endsWith(".galaxyott.live") ||
+    h.endsWith(".villagetv.net") ||
+    h === "live.cmr24.fm" ||
+    h.endsWith(".livebox.co.in") ||
+    h.endsWith(".mslivestream.net") ||
+    h.endsWith(".circle7stream.com")
   );
 }
 
@@ -262,12 +287,16 @@ export async function proxyUpstream(
   rangeHeader?: string
 ): Promise<Response> {
   if (!isValidStreamKey(channelId)) throw new Error("Invalid channel id");
-  const extra = isExtraChannel(channelId);
+  const hdPlainId = /^hd\.\d{1,7}$/.test(channelId) && !getStoredCredentials() && isExtraChannel(channelId.slice(3))
+    ? channelId.slice(3)
+    : "";
+  const extraId = isExtraChannel(channelId) ? channelId : hdPlainId;
+  const extra = Boolean(extraId);
   // Third-party hosts are only for extra channels; a Jio channel's request carries the account's tokens.
   if (!(extra ? isJioUpstream(targetUrl) : isJioHost(targetUrl))) throw new Error("Refusing to fetch an untrusted URL through the stream proxy");
 
   if (extra) {
-    const ch = await getExtraChannel(channelId);
+    const ch = await getExtraChannel(extraId);
     const headers: Record<string, string> = {};
     if (ch?.userAgent) headers["User-Agent"] = ch.userAgent;
     if (ch?.referer) headers["Referer"] = ch.referer;
@@ -447,14 +476,46 @@ export async function getPlaybackInfo(key: string) {
     }
   }
 
-  const c = await getStream(key);
-  // "PayWall" in the URL = not subscribed. (A plain "Fallback" is a real non-DRM stream — entitled.)
-  const entitled = !/paywall/i.test(c.data.streamUrl);
-  return {
-    channelId: key,
-    isMpd: c.data.isMpd,
-    manifestUrl: c.data.streamUrl,
-    hasDrm: c.data.isMpd && c.data.licenseUrl.length > 0,
-    entitled,
-  };
+  const hdPlainId = /^hd\.\d{1,7}$/.test(key) && isExtraChannel(key.slice(3)) ? key.slice(3) : "";
+  if (hdPlainId && !getStoredCredentials()) {
+    const ch = await getExtraChannel(hdPlainId);
+    if (ch) {
+      return {
+        channelId: hdPlainId,
+        isMpd: ch.isMpd,
+        manifestUrl: ch.streamUrl,
+        hasDrm: ch.isMpd && !!ch.licenseKey,
+        licenseKey: ch.licenseKey,
+        entitled: true,
+      };
+    }
+  }
+
+  try {
+    const c = await getStream(key);
+    // "PayWall" in the URL = not subscribed. (A plain "Fallback" is a real non-DRM stream — entitled.)
+    const entitled = !/paywall/i.test(c.data.streamUrl);
+    return {
+      channelId: key,
+      isMpd: c.data.isMpd,
+      manifestUrl: c.data.streamUrl,
+      hasDrm: c.data.isMpd && c.data.licenseUrl.length > 0,
+      entitled,
+    };
+  } catch (err) {
+    if (hdPlainId) {
+      const ch = await getExtraChannel(hdPlainId);
+      if (ch) {
+        return {
+          channelId: hdPlainId,
+          isMpd: ch.isMpd,
+          manifestUrl: ch.streamUrl,
+          hasDrm: ch.isMpd && !!ch.licenseKey,
+          licenseKey: ch.licenseKey,
+          entitled: true,
+        };
+      }
+    }
+    throw err;
+  }
 }

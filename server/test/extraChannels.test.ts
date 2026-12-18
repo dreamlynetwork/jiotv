@@ -42,6 +42,40 @@ test("extra channels initialization and lookup", async () => {
   assert.ok(set291);
   assert.equal(set291.channelNumber, 291);
   assert.equal(set291.group, "Entertainment");
+
+  // Verify Malayalam, Telugu & Tamil regional channels
+  assert.equal(isExtraChannel("443"), true);
+  const asianet443 = getExtraChannelSync("443");
+  assert.ok(asianet443);
+  assert.equal(asianet443.language, "Malayalam");
+  assert.equal(asianet443.isMpd, false);
+  assert.equal(asianet443.referer, "");
+
+  assert.equal(isExtraChannel("1973"), true);
+  const etv1973 = getExtraChannelSync("1973");
+  assert.ok(etv1973);
+  assert.equal(etv1973.language, "Telugu");
+  assert.equal(etv1973.isMpd, false);
+  assert.equal(etv1973.referer, "");
+
+  assert.equal(isExtraChannel("8101"), true);
+  const vijay8101 = getExtraChannelSync("8101");
+  assert.ok(vijay8101);
+  assert.equal(vijay8101.language, "Tamil");
+  assert.equal(vijay8101.isMpd, false);
+  assert.equal(vijay8101.referer, "");
+
+  assert.equal(isExtraChannel("8110"), true);
+  const puthiya8110 = getExtraChannelSync("8110");
+  assert.ok(puthiya8110);
+  assert.equal(puthiya8110.language, "Tamil");
+
+  const tamilCount = channels.filter((c) => c.language === "Tamil").length;
+  assert.ok(tamilCount >= 56, `Expected at least 56 Tamil channels, got ${tamilCount}`);
+
+  for (const ch of channels.filter((c) => c.language === "Malayalam" || c.language === "Telugu" || c.language === "Tamil")) {
+    assert.ok(ch.logoUrl.startsWith("https://"), `${ch.name} should have an HTTPS logoUrl`);
+  }
 });
 
 test("isTokenExpired logic", () => {

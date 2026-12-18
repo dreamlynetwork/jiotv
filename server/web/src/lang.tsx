@@ -79,14 +79,22 @@ export function QualitySelect({ value, onChange }: { value: string; onChange: (v
   );
 }
 
+const ENSURED_LANGUAGES = ["Malayalam", "Tamil", "Telugu"];
+
 export function LanguageMenu({ available, langs, onToggle, onClear }: {
   available: string[]; langs: Set<string>; onToggle: (l: string) => void; onClear: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const items = Array.from(new Set([...available, ...ENSURED_LANGUAGES])).sort();
+  const label = langs.size === 0
+    ? ""
+    : langs.size <= 2
+      ? ` · ${Array.from(langs).sort().join(", ")}`
+      : ` · ${langs.size}`;
   return (
     <div className="relative">
       <button className="btn-secondary" onClick={() => setOpen((o) => !o)}>
-        Languages{langs.size ? ` · ${langs.size}` : ""} <IconChevron size={14} />
+        Languages{label} <IconChevron size={14} />
       </button>
       {open && (
         <>
@@ -100,7 +108,7 @@ export function LanguageMenu({ available, langs, onToggle, onClear }: {
               {langs.size > 0 && <button className="text-accent text-xs" onClick={onClear}>Clear</button>}
             </div>
             <div className="grid grid-cols-2 gap-x-1">
-              {available.map((l) => (
+              {items.map((l) => (
                 <button key={l} onClick={() => onToggle(l)} className="flex items-center gap-2 min-w-0 text-left px-2 py-1.5 rounded-md text-sm hover:bg-surface-hover">
                   <span className={`w-4 h-4 shrink-0 rounded grid place-items-center border ${langs.has(l) ? "bg-accent border-accent" : "border-border-strong"}`}>{langs.has(l) && <IconCheck size={12} className="text-white" />}</span>
                   <span className="truncate">{l}</span>

@@ -25,7 +25,7 @@ export function GuidePage() {
   }, []);
 
   const groups = useMemo(() => [FAV, "All", ...Array.from(new Set((channels ?? []).map((c) => c.group))).sort()], [channels]);
-  const languages = useMemo(() => Array.from(new Set((channels ?? []).map((c) => c.language))).sort(), [channels]);
+  const languages = useMemo(() => Array.from(new Set((channels ?? []).flatMap(cardLanguages))).sort(), [channels]);
   useEffect(() => { if (!group) setGroup("All"); }, [group]);
   // Reset to the first page whenever the filters change.
   useEffect(() => { setPage(0); }, [group, langs, q]);
