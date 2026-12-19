@@ -7,9 +7,11 @@ import {
   SONY_M3U_URL,
   tokenFits,
   ZEE_M3U_URL,
+  type Channel,
   type EpgProgram,
   type ExtraChannel,
 } from "../jio/extraCatalog";
+import { fetchAllJioChannels } from "../jio/jioCatalog";
 import {
   decodeXmltvPayload,
   DEFAULT_XMLTV_REFRESH_MINUTES,
@@ -19,6 +21,15 @@ import {
 } from "../jio/xmltvParser";
 import { isJioUpstream, rewriteManifest, rewriteMpdForPlayer } from "../proxy/manifestUtils";
 import { assertSafeExternalUrl } from "../util/safeUrl";
+import {
+  dateKeyToDayOffset,
+  EPG_TIMEZONE,
+  filterProgramsByDate,
+  getTodayDateKey,
+  isValidDateKey,
+  isValidEpgChannelId,
+  pickCurrentAndNext,
+} from "../jio/epgHelpers";
 
 export interface PagesEnv {
   BACKEND_URL?: string;
@@ -27,12 +38,17 @@ export interface PagesEnv {
 const POSTER_BASE = "https://jiotv.catchup.cdn.jio.com/dare_images/shows/";
 const DEFAULT_EPG_URL = "https://avkb.short.gy/epg.xml.gz";
 const PLAYLIST_TTL_MS = 3600_000;
+const JIO_RETRY_TTL_MS = 5 * 60_000;
 const COOKIE_TTL_MS = 15 * 60_000;
 const EPG_TTL_MS = 15 * 60_000;
 const EPG_MAX_CACHE = 200;
 
 let cachedMap: Map<string, ExtraChannel> | null = null;
 let cachedAt = 0;
+let cachedJioMap: Map<number, Channel> | null = null;
+let cachedJioAt = 0;
+let cachedJioHasData = false;
+let inflightJioCatalog: Promise<Map<number, Channel>> | null = null;
 let liveCookies = new Map<string, { streamUrl: string; cookie: string; expSec: number }>();
 let cookiesAt = 0;
 let inflightCatalog: Promise<Map<string, ExtraChannel>> | null = null;
@@ -244,6 +260,41 @@ async function getExtraMap(force = false): Promise<Map<string, ExtraChannel>> {
   return inflightCatalog;
 }
 
+async function getJioCatalogMap(): Promise<Map<number, Channel>> {
+  const now = Date.now();
+  const ttl = cachedJioHasData ? PLAYLIST_TTL_MS : JIO_RETRY_TTL_MS;
+  if (cachedJioMap && now - cachedJioAt < ttl) {
+    return cachedJioMap;
+  }
+  if (inflightJioCatalog) return inflightJioCatalog;
+
+  inflightJioCatalog = (async () => {
+    const { channels, hasJioData } = await fetchAllJioChannels({ timeoutMs: 8_000 });
+    if (hasJioData || !cachedJioMap) {
+      cachedJioMap = channels;
+      cachedJioHasData = hasJioData;
+      cachedJioAt = Date.now();
+    } else {
+      // Preserve last known Jio catalog and retry after JIO_RETRY_TTL_MS
+      cachedJioHasData = false;
+      cachedJioAt = Date.now();
+    }
+    return cachedJioMap;
+  })().finally(() => {
+    inflightJioCatalog = null;
+  });
+  return inflightJioCatalog;
+}
+
+async function getAllPagesChannels(): Promise<Channel[]> {
+  const [jioMap, extraMap] = await Promise.all([getJioCatalogMap(), getExtraMap()]);
+  const merged = new Map<number, Channel>(jioMap);
+  for (const ch of extraMapToChannels(extraMap)) {
+    merged.set(ch.channelNumber, ch);
+  }
+  return [...merged.values()].sort((a, b) => a.channelNumber - b.channelNumber);
+}
+
 async function lookupChannel(id: string): Promise<ExtraChannel | undefined> {
   const cleanId = id.replace(/^(hd|m3u)\./, "").replace(/^zee_/, "");
   const map = await getExtraMap();
@@ -255,66 +306,85 @@ async function lookupChannel(id: string): Promise<ExtraChannel | undefined> {
   return ch;
 }
 
-async function fetchJioEpg(channelId: string): Promise<EpgProgram[]> {
-  const cached = epgCache.get(channelId);
-  if (cached && Date.now() - cached.at < EPG_TTL_MS) return cached.programs;
+async function fetchJioEpg(channelId: string, date?: string): Promise<EpgProgram[]> {
+  const now = Date.now();
+  const todayKey = getTodayDateKey(now);
+  const cacheKey = date ? `${channelId}:${todayKey}:date:${date}` : `${channelId}:${todayKey}:def`;
+  const cached = epgCache.get(cacheKey);
+  if (cached && now - cached.at < EPG_TTL_MS) return cached.programs;
 
-  const offsets = [-1, 0, 1];
+  let offsets = [-1, 0, 1];
+  if (date) {
+    const targetOffset = dateKeyToDayOffset(date, now);
+    if (targetOffset < -7 || targetOffset > 2) return [];
+    offsets = Array.from(
+      new Set([targetOffset - 1, targetOffset, targetOffset + 1].filter((o) => o >= -7 && o <= 2))
+    );
+  }
+
   const fetchOne = async (offset: number): Promise<EpgProgram[]> => {
-    try {
-      const url = `https://jiotvapi.cdn.jio.com/apis/v1.3/getepg/get?offset=${offset}&channel_id=${encodeURIComponent(channelId)}&langId=6`;
-      const res = await fetch(url, {
-        headers: {
-          "User-Agent": "okhttp/4.12.0",
-          appname: "RJIL_JioTV",
-          os: "android",
-          devicetype: "phone",
-        },
-        signal: AbortSignal.timeout(8_000),
-      });
-      if (!res.ok) return [];
-      const data = (await res.json()) as any;
-      return (data.epg ?? [])
-        .map((o: any) => {
-          const rawPoster =
-            typeof o.episodePoster === "string" && o.episodePoster.trim()
-              ? o.episodePoster.trim()
-              : typeof o.showpic === "string" && o.showpic.trim()
-                ? o.showpic.trim()
-                : "";
-          const poster = rawPoster
-            ? /^https?:\/\//i.test(rawPoster)
-              ? rawPoster
-              : POSTER_BASE + rawPoster.replace(/^\/+/, "")
-            : undefined;
-          return {
-            title: o.showname ?? "",
-            description: o.description ?? "",
-            startMs: Number(o.startEpoch ?? 0),
-            stopMs: Number(o.endEpoch ?? 0),
-            srno: o.srno != null ? String(o.srno) : undefined,
-            showId: o.showId ?? undefined,
-            showtime: o.showtime ?? undefined,
-            catchup: !!o.isCatchupAvailable,
-            poster,
-            episodeNum: Number(o.episode_num) > 0 ? Number(o.episode_num) : undefined,
-            rating: typeof o.pcr === "string" && o.pcr.trim() ? o.pcr.trim() : undefined,
-          };
-        })
-        .filter((p: EpgProgram) => p.title && p.startMs > 0 && p.stopMs > 0);
-    } catch {
-      return [];
+    const query = `?offset=${offset}&channel_id=${encodeURIComponent(channelId)}&langId=6`;
+    const headers = {
+      "User-Agent": "okhttp/4.12.0",
+      appname: "RJIL_JioTV",
+      os: "android",
+      devicetype: "phone",
+    };
+    const endpoints = [
+      "https://jiotv.data.cdn.jio.com/apis/v1.3/getepg/get/",
+      "https://jiotvapi.cdn.jio.com/apis/v1.3/getepg/get",
+    ];
+    let epgList: any[] = [];
+    for (const base of endpoints) {
+      try {
+        const res = await fetch(`${base}${query}`, {
+          headers,
+          signal: AbortSignal.timeout(8_000),
+        });
+        if (!res.ok) continue;
+        const data = (await res.json()) as any;
+        if (Array.isArray(data.epg) && data.epg.length > 0) {
+          epgList = data.epg;
+          break;
+        }
+      } catch {
+        /* try fallback endpoint */
+      }
     }
+    return epgList
+      .map((o: any) => {
+        const rawPoster =
+          typeof o.episodePoster === "string" && o.episodePoster.trim()
+            ? o.episodePoster.trim()
+            : typeof o.showpic === "string" && o.showpic.trim()
+              ? o.showpic.trim()
+              : "";
+        const poster = rawPoster
+          ? /^https?:\/\//i.test(rawPoster)
+            ? rawPoster
+            : POSTER_BASE + rawPoster.replace(/^\/+/, "")
+          : undefined;
+        return {
+          title: o.showname ?? "",
+          description: o.description ?? "",
+          startMs: Number(o.startEpoch ?? 0),
+          stopMs: Number(o.endEpoch ?? 0),
+          srno: o.srno != null ? String(o.srno) : undefined,
+          showId: o.showId ?? undefined,
+          showtime: o.showtime ?? undefined,
+          catchup: !!o.isCatchupAvailable,
+          poster,
+          episodeNum: Number(o.episode_num) > 0 ? Number(o.episode_num) : undefined,
+          rating: typeof o.pcr === "string" && o.pcr.trim() ? o.pcr.trim() : undefined,
+        };
+      })
+      .filter((p: EpgProgram) => p.title && p.startMs > 0 && p.stopMs > 0);
   };
 
   const parts = await Promise.all(offsets.map(fetchOne));
-  const now = Date.now();
-  const past = now - 36 * 3600_000;
-  const future = now + 36 * 3600_000;
   const seen = new Set<string>();
-  const programs = parts
+  const deduped = parts
     .flat()
-    .filter((p) => p.stopMs > past && p.startMs < future)
     .filter((p) => {
       const k = `${p.startMs}|${p.title}`;
       if (seen.has(k)) return false;
@@ -323,11 +393,15 @@ async function fetchJioEpg(channelId: string): Promise<EpgProgram[]> {
     })
     .sort((a, b) => a.startMs - b.startMs);
 
+  const programs = date
+    ? filterProgramsByDate(deduped, date)
+    : deduped.filter((p) => p.stopMs > now - 36 * 3600_000 && p.startMs < now + 36 * 3600_000);
+
   if (epgCache.size >= EPG_MAX_CACHE) {
     const oldest = epgCache.keys().next().value;
     if (oldest) epgCache.delete(oldest);
   }
-  epgCache.set(channelId, { at: Date.now(), programs });
+  epgCache.set(cacheKey, { at: now, programs });
   return programs;
 }
 
@@ -513,6 +587,24 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
   if (pathname === "/api/status") {
     return json({ ok: true, hasCredentials: false, standalone: true });
   }
+  if (pathname === "/api/health") {
+    const cfg = readEpgConfig(request);
+    const now = Date.now();
+    return json({
+      ok: true,
+      status: "ok",
+      timestamp: now,
+      date: getTodayDateKey(now),
+      timezone: EPG_TIMEZONE,
+      standalone: true,
+      epg: {
+        mode: cfg.mode,
+        status: xmltvState.status,
+        lastSync: xmltvState.lastSync,
+        channels: xmltvState.map.size,
+      },
+    });
+  }
   if (pathname === "/api/admin/status") {
     return json({
       loggedIn: false,
@@ -624,13 +716,10 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
   }
 
   if (pathname === "/api/channels" && method === "GET") {
-    const map = await getExtraMap();
-    return json({ channels: extraMapToChannels(map) });
+    return json({ channels: await getAllPagesChannels() });
   }
 
-  const epgMatch = /^\/api\/epg\/([^/]+)$/.exec(pathname);
-  if (epgMatch && method === "GET") {
-    const channelId = decodeURIComponent(epgMatch[1]);
+  const loadPagesChannelEpg = async (channelId: string, date?: string): Promise<EpgProgram[]> => {
     const cfg = readEpgConfig(request);
     if (cfg.mode === "xmltv" && cfg.url) {
       try {
@@ -639,10 +728,52 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
         /* fall back to cached XMLTV or native Jio EPG */
       }
       const x = xmltvState.map.get(channelId);
-      if (x && x.length > 0) return json({ programs: x });
+      if (x && x.length > 0) return date ? filterProgramsByDate(x, date) : x;
     }
-    const programs = await fetchJioEpg(channelId);
-    return json({ programs });
+    return fetchJioEpg(channelId, date);
+  };
+
+  if (pathname === "/api/epg/channels" && method === "GET") {
+    const channels = await getAllPagesChannels();
+    return json({
+      date: getTodayDateKey(),
+      timezone: EPG_TIMEZONE,
+      count: channels.length,
+      channels,
+    });
+  }
+
+  const epgSubMatch = /^\/api\/epg\/([^/]+)\/(now|next)$/.exec(pathname);
+  if (epgSubMatch && method === "GET") {
+    const channelId = decodeURIComponent(epgSubMatch[1]);
+    const kind = epgSubMatch[2];
+    if (!isValidEpgChannelId(channelId)) return json({ error: "Invalid channel id" }, 400);
+    const now = Date.now();
+    const programs = await loadPagesChannelEpg(channelId);
+    const { current, next } = pickCurrentAndNext(programs, now);
+    if (kind === "now") {
+      return json({ channelId, date: getTodayDateKey(now), timezone: EPG_TIMEZONE, now, current, program: current });
+    }
+    return json({ channelId, date: getTodayDateKey(now), timezone: EPG_TIMEZONE, now, next, program: next });
+  }
+
+  const epgMatch = /^\/api\/epg\/([^/]+)$/.exec(pathname);
+  if (epgMatch && method === "GET") {
+    const channelId = decodeURIComponent(epgMatch[1]);
+    if (!isValidEpgChannelId(channelId)) return json({ error: "Invalid channel id" }, 400);
+    const rawDate = (url.searchParams.get("date") ?? "").trim();
+    if (rawDate && !isValidDateKey(rawDate)) {
+      return json({ error: "Invalid date format. Use YYYY-MM-DD." }, 400);
+    }
+    const date = rawDate || undefined;
+    const programs = await loadPagesChannelEpg(channelId, date);
+    return json({
+      channelId,
+      date: date ?? getTodayDateKey(),
+      timezone: EPG_TIMEZONE,
+      count: programs.length,
+      programs,
+    });
   }
 
   if (pathname === "/epg.xml" && method === "GET") {
@@ -660,8 +791,7 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
         /* fall through to channel-only XMLTV */
       }
     }
-    const map = await getExtraMap();
-    const channels = extraMapToChannels(map);
+    const channels = await getAllPagesChannels();
     const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     const xml =
       '<?xml version="1.0" encoding="UTF-8"?>\n<tv generator-info-name="JTV Server">\n' +

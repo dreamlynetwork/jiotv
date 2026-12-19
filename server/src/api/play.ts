@@ -3,6 +3,14 @@ import type { FastifyInstance } from "fastify";
 import { requireAdmin, requireServerToken } from "./auth";
 import { getChannels } from "../jio/channels";
 import { getNativeEpg } from "../jio/epg";
+import {
+  EPG_TIMEZONE,
+  filterProgramsByDate,
+  getTodayDateKey,
+  isValidDateKey,
+  isValidEpgChannelId,
+  pickCurrentAndNext,
+} from "../jio/epgHelpers";
 import { getXmltvEpg, ensureXmltvFresh, refreshXmltv, xmltvStatus } from "../jio/xmltvEpg";
 import { getEpgConfig, setEpgConfig } from "../store/settings";
 import { getFavorites, toggleFavorite, setFavorites } from "../store/db";
@@ -26,22 +34,96 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
     channels: await getChannels(),
   }));
 
+  const loadChannelEpg = async (channelId: string, date?: string) => {
+    // Use the XMLTV guide when configured (and it has data for this channel), else native Jio EPG.
+    const cfg = getEpgConfig();
+    if (cfg.mode === "xmltv" && cfg.url) {
+      try {
+        await ensureXmltvFresh(cfg.url, { maxAgeMs: cfg.refreshMinutes * 60_000, backgroundIfCached: true });
+      } catch {
+        /* fall back to existing cache or native Jio EPG */
+      }
+      const x = getXmltvEpg(channelId);
+      if (x.length) {
+        return date ? filterProgramsByDate(x, date) : x;
+      }
+    }
+    return getNativeEpg(channelId, date ? { date } : {});
+  };
+
+  // All channels available for EPG lookups (registered before `/api/epg/:id`).
+  app.get("/api/epg/channels", { preHandler: requireAdmin }, async () => {
+    const channels = await getChannels();
+    return {
+      date: getTodayDateKey(),
+      timezone: EPG_TIMEZONE,
+      count: channels.length,
+      channels,
+    };
+  });
+
+  // Currently airing programme for a channel.
   app.get<{ Params: { id: string } }>(
+    "/api/epg/:id/now",
+    { preHandler: requireAdmin },
+    async (req, reply) => {
+      const channelId = req.params.id;
+      if (!isValidEpgChannelId(channelId)) return reply.code(400).send({ error: "Invalid channel id" });
+      const now = Date.now();
+      const programs = await loadChannelEpg(channelId);
+      const { current } = pickCurrentAndNext(programs, now);
+      return {
+        channelId,
+        date: getTodayDateKey(now),
+        timezone: EPG_TIMEZONE,
+        now,
+        current,
+        program: current,
+      };
+    }
+  );
+
+  // Next upcoming programme for a channel.
+  app.get<{ Params: { id: string } }>(
+    "/api/epg/:id/next",
+    { preHandler: requireAdmin },
+    async (req, reply) => {
+      const channelId = req.params.id;
+      if (!isValidEpgChannelId(channelId)) return reply.code(400).send({ error: "Invalid channel id" });
+      const now = Date.now();
+      const programs = await loadChannelEpg(channelId);
+      const { next } = pickCurrentAndNext(programs, now);
+      return {
+        channelId,
+        date: getTodayDateKey(now),
+        timezone: EPG_TIMEZONE,
+        now,
+        next,
+        program: next,
+      };
+    }
+  );
+
+  // Full channel schedule, optionally filtered by `?date=YYYY-MM-DD` (defaults/rolls over daily to today in IST).
+  app.get<{ Params: { id: string }; Querystring: { date?: string } }>(
     "/api/epg/:id",
     { preHandler: requireAdmin },
-    async (req) => {
-      // Use the XMLTV guide when configured (and it has data for this channel), else native Jio EPG.
-      const cfg = getEpgConfig();
-      if (cfg.mode === "xmltv" && cfg.url) {
-        try {
-          await ensureXmltvFresh(cfg.url, { maxAgeMs: cfg.refreshMinutes * 60_000, backgroundIfCached: true });
-        } catch {
-          /* fall back to existing cache or native Jio EPG */
-        }
-        const x = getXmltvEpg(req.params.id);
-        if (x.length) return { programs: x };
+    async (req, reply) => {
+      const channelId = req.params.id;
+      if (!isValidEpgChannelId(channelId)) return reply.code(400).send({ error: "Invalid channel id" });
+      const rawDate = (req.query?.date ?? "").trim();
+      if (rawDate && !isValidDateKey(rawDate)) {
+        return reply.code(400).send({ error: "Invalid date format. Use YYYY-MM-DD." });
       }
-      return { programs: await getNativeEpg(req.params.id) };
+      const date = rawDate || undefined;
+      const programs = await loadChannelEpg(channelId, date);
+      return {
+        channelId,
+        date: date ?? getTodayDateKey(),
+        timezone: EPG_TIMEZONE,
+        count: programs.length,
+        programs,
+      };
     }
   );
 

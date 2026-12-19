@@ -14,6 +14,9 @@ import { refreshNow } from "../refresh";
 import { sessions, requireAdmin, requireServerToken } from "./auth";
 import { randomBytes } from "node:crypto";
 import { saveReport, listReports, deleteReport } from "../store/reports";
+import { getEpgConfig } from "../store/settings";
+import { xmltvStatus } from "../jio/xmltvEpg";
+import { EPG_TIMEZONE, getTodayDateKey } from "../jio/epgHelpers";
 
 function startSession(reply: FastifyReply) {
   const sid = randomBytes(24).toString("hex");
@@ -46,6 +49,27 @@ export async function registerRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/status", async () => {
     const c = getStoredCredentials();
     return { ok: true, hasCredentials: !!c };
+  });
+  app.get("/api/health", async () => {
+    const c = getStoredCredentials();
+    const epgCfg = getEpgConfig();
+    const epgSt = xmltvStatus();
+    const now = Date.now();
+    return {
+      ok: true,
+      status: "ok",
+      timestamp: now,
+      date: getTodayDateKey(now),
+      timezone: EPG_TIMEZONE,
+      uptimeSeconds: Math.floor(process.uptime()),
+      hasCredentials: !!c,
+      epg: {
+        mode: epgCfg.mode,
+        status: epgSt.status,
+        lastSync: epgSt.lastSync,
+        channels: epgSt.channels,
+      },
+    };
   });
 
   // ── First-run setup (browser, no .env needed) ──
