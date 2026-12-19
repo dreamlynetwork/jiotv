@@ -8,6 +8,14 @@ import { getEpgConfig, setEpgConfig } from "../store/settings";
 import { getFavorites, toggleFavorite, setFavorites } from "../store/db";
 import { getPlaybackInfo, proxyUpstream, proxyLicense, rewriteManifest } from "../proxy/streamProxy";
 import { assertSafeExternalUrl } from "../util/safeUrl";
+import {
+  addCustomPlaylistUrl,
+  listCustomPlaylists,
+  refreshCustomPlaylists,
+  removeCustomPlaylist,
+  uploadCustomPlaylistFile,
+} from "../jio/customPlaylists";
+import { loadExtraChannels } from "../jio/extraChannels";
 
 /**
  * Web-player endpoints (guarded by the admin session — the browser player is an admin feature; the
@@ -68,6 +76,60 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(502).send({ error: (e as Error).message });
     }
   });
+
+  // Custom M3U playlists (remote URL + local file upload).
+  app.get("/api/admin/playlists", { preHandler: requireAdmin }, async () => ({
+    playlists: listCustomPlaylists(),
+  }));
+  app.post("/api/admin/playlists", { preHandler: requireAdmin }, async (req, reply) => {
+    const body = (req.body ?? {}) as { name?: string; url?: string };
+    try {
+      const playlist = await addCustomPlaylistUrl({ name: body.name, url: body.url });
+      await loadExtraChannels(true);
+      return { ok: true, playlist, playlists: listCustomPlaylists() };
+    } catch (e) {
+      const msg = (e as Error).message || "Failed to add playlist URL";
+      const code = /HTTP \d+|redirect|download/i.test(msg) ? 502 : 400;
+      return reply.code(code).send({ error: msg });
+    }
+  });
+  app.post("/api/admin/playlists/upload", { preHandler: requireAdmin }, async (req, reply) => {
+    const body = (req.body ?? {}) as { name?: string; fileName?: string; content?: string };
+    try {
+      const playlist = uploadCustomPlaylistFile({
+        name: body.name,
+        fileName: body.fileName,
+        content: body.content,
+      });
+      await loadExtraChannels(true);
+      return { ok: true, playlist, playlists: listCustomPlaylists() };
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message || "Failed to upload playlist file" });
+    }
+  });
+  app.post("/api/admin/playlists/refresh", { preHandler: requireAdmin }, async (_req, reply) => {
+    try {
+      const result = await refreshCustomPlaylists();
+      await loadExtraChannels(true);
+      return { ok: true, ...result };
+    } catch (e) {
+      return reply.code(502).send({ error: (e as Error).message || "Failed to refresh playlists" });
+    }
+  });
+  app.delete<{ Params: { id: string } }>(
+    "/api/admin/playlists/:id",
+    { preHandler: requireAdmin },
+    async (req, reply) => {
+      try {
+        const removed = removeCustomPlaylist(req.params.id);
+        if (!removed) return reply.code(404).send({ error: "Playlist not found" });
+        await loadExtraChannels(true);
+        return { ok: true, playlists: listCustomPlaylists() };
+      } catch (e) {
+        return reply.code(400).send({ error: (e as Error).message || "Failed to remove playlist" });
+      }
+    }
+  );
 
   // ── Favorites (shared across TVs + web player) ──
   // Web player (admin session):

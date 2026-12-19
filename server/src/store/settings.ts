@@ -11,6 +11,18 @@ import { normalizeXmltvRefreshMinutes } from "../jio/xmltvParser";
  * overrides for advanced/headless setups and take precedence over the file.
  */
 
+export interface CustomPlaylistEntry {
+  id: string;
+  name: string;
+  type: "url" | "file";
+  url?: string;
+  fileName?: string;
+  channelCount: number;
+  lastSync: number;
+  status?: string;
+  error?: string;
+}
+
 interface FileConfig {
   adminPasswordHash?: string;
   // When true, the user explicitly chose "no password" — the dashboard and TV endpoints are open.
@@ -19,6 +31,8 @@ interface FileConfig {
   epgMode?: "native" | "xmltv";
   epgUrl?: string;
   epgRefreshMinutes?: number;
+  // User-imported M3U playlists (remote URLs or uploaded .m3u/.m3u8 files).
+  customPlaylists?: CustomPlaylistEntry[];
 }
 
 const DEFAULT_EPG_URL = "https://avkb.short.gy/epg.xml.gz";
@@ -39,6 +53,17 @@ export function setEpgConfig(mode: "native" | "xmltv", url: string, refreshMinut
   if (refreshMinutes !== undefined) {
     c.epgRefreshMinutes = normalizeXmltvRefreshMinutes(refreshMinutes);
   }
+  save(c);
+}
+
+export function getCustomPlaylists(): CustomPlaylistEntry[] {
+  const list = load().customPlaylists;
+  return Array.isArray(list) ? list.map((p) => ({ ...p })) : [];
+}
+
+export function saveCustomPlaylists(list: CustomPlaylistEntry[]): void {
+  const c = load();
+  c.customPlaylists = list;
   save(c);
 }
 

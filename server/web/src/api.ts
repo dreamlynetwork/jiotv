@@ -94,6 +94,18 @@ export interface ProblemReport {
   appVersion: string; device: string; android: string; text: string;
 }
 
+export interface CustomPlaylist {
+  id: string;
+  name: string;
+  type: "url" | "file";
+  url?: string;
+  fileName?: string;
+  channelCount: number;
+  lastSync: number;
+  status?: string;
+  error?: string;
+}
+
 export const api = {
   status: () => req<{ ok: boolean; hasCredentials: boolean }>("/api/status"),
   setupState: () => req<{ needsSetup: boolean; authEnabled: boolean }>("/api/setup/state"),
@@ -113,6 +125,26 @@ export const api = {
   setEpgConfig: (mode: "native" | "xmltv", url: string, refreshMinutes?: number) =>
     req("/api/admin/epg", { method: "POST", body: JSON.stringify({ mode, url, ...(refreshMinutes !== undefined ? { refreshMinutes } : {}) }) }),
   refreshEpg: () => req<{ ok: boolean; status: string; channels: number }>("/api/admin/epg/refresh", { method: "POST", body: "{}" }),
+  customPlaylists: () => req<{ playlists: CustomPlaylist[] }>("/api/admin/playlists"),
+  addPlaylistUrl: (name: string, url: string) =>
+    req<{ ok: boolean; playlist: CustomPlaylist; playlists: CustomPlaylist[] }>("/api/admin/playlists", {
+      method: "POST",
+      body: JSON.stringify({ name, url }),
+    }),
+  uploadPlaylist: (name: string, fileName: string, content: string) =>
+    req<{ ok: boolean; playlist: CustomPlaylist; playlists: CustomPlaylist[] }>("/api/admin/playlists/upload", {
+      method: "POST",
+      body: JSON.stringify({ name, fileName, content }),
+    }),
+  refreshPlaylists: () =>
+    req<{ ok: boolean; playlists: CustomPlaylist[]; updated: number; failed: number }>("/api/admin/playlists/refresh", {
+      method: "POST",
+      body: "{}",
+    }),
+  deletePlaylist: (id: string) =>
+    req<{ ok: boolean; playlists: CustomPlaylist[] }>(`/api/admin/playlists/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
   adminStatus: () => req<{ loggedIn: boolean; mobile: string; updatedAt: number; crmid: string; userId: string; uniqueId: string; deviceId: string; hasRefreshToken: boolean }>("/api/admin/status"),
   login: (password: string) => req("/api/admin/login", { method: "POST", body: JSON.stringify({ password }) }),
   logout: () => req("/api/admin/logout", { method: "POST", body: "{}" }),

@@ -61,6 +61,10 @@ export function loadChannels(): Promise<{ all: Channel[]; cards: Card[] }> {
   return cache;
 }
 
+export function invalidateClientChannels(): void {
+  cache = null;
+}
+
 /** The card a channel id belongs to (the id may be any feed of a family). */
 export function cardFor(cards: Card[], id: string): Card | undefined {
   return cards.find((c) => c.id === id || c.variants?.some((v) => v.channel.id === id));

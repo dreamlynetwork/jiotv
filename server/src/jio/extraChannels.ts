@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { config } from "../config";
 import { invalidateChannelsCache, type Channel } from "./channels";
+import { loadCustomPlaylistTexts, refreshCustomPlaylists } from "./customPlaylists";
 import {
   buildExtraChannelMap,
   clearKeyToShakaDrm,
@@ -95,7 +96,8 @@ export async function loadExtraChannels(force = false): Promise<void> {
       // fallback
     }
 
-    extraChannelsMap = buildExtraChannelMap([zeeM3uText, sonyM3uText]);
+    const customTexts = loadCustomPlaylistTexts();
+    extraChannelsMap = buildExtraChannelMap([...customTexts, zeeM3uText, sonyM3uText]);
     lastLoadedAt = Date.now();
     invalidateChannelsCache();
 
@@ -154,7 +156,11 @@ export function initExtraChannels(): void {
     refreshTimer = setInterval(() => {
       void fetchLiveTokens();
       if (Date.now() - lastLoadedAt > 2 * 3600_000) {
-        void loadExtraChannels(true);
+        void refreshCustomPlaylists()
+          .catch(() => {})
+          .finally(() => {
+            void loadExtraChannels(true);
+          });
       }
     }, 15 * 60 * 1000);
     refreshTimer.unref();

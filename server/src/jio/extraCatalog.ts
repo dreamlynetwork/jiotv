@@ -1037,10 +1037,11 @@ export function parseM3u(content: string, fallbackState = { nextId: 9000 }): Ext
       const norm = normalizeNameKey(name);
       const meta = CHANNEL_METADATA[norm];
       const channelNumber = meta?.channelId ?? fallbackState.nextId++;
-      const finalName = meta?.cleanName ?? name;
+      const finalName = (meta?.cleanName ?? name) || `Stream ${channelNumber}`;
       const finalGroup = meta?.group ?? (group || "Other");
       const finalLanguage = meta?.language ?? (language || "Hindi");
-      const finalLogo = meta?.logoUrl ?? logoUrl;
+      const rawLogo = meta?.logoUrl ?? logoUrl;
+      const finalLogo = /^https?:\/\//i.test(rawLogo.trim()) ? rawLogo.trim() : "";
       const finalStb = meta?.stbNumber;
 
       const jioStream = isJioStreamHost(streamUrl);

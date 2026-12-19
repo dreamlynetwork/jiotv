@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { useParams, useNavigate } from "react-router-dom";
 import shaka from "shaka-player/dist/shaka-player.compiled";
 import Hls from "hls.js";
@@ -102,19 +103,21 @@ export function WatchPage() {
 
   return (
     <div className="p-3 sm:p-5 lg:p-6 2xl:p-8 max-w-container mx-auto">
-      <button className="btn-ghost btn-sm mb-3 sm:mb-4" onClick={() => nav("/channels")}>← Channels</button>
-      <div className="grid gap-4 lg:gap-6 items-start lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_390px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
-        <div className="min-w-0">
-          <PlayerBox
-            cid={cid}
-            title={catchTitle ? `${name} · ${catchTitle}` : name}
-            logoUrl={channelObj?.logoUrl}
-            channelNumber={channelObj?.channelNumber || card?.channelNumber}
-            badge={digits}
-            prevChannel={list.length > 1 ? prevChannel : undefined}
-            nextChannel={list.length > 1 ? nextChannel : undefined}
-          />
-          <div className="card mt-4">
+      <div className="watch-layout grid gap-4 lg:gap-6 items-start lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_390px] 2xl:grid-cols-[minmax(0,1fr)_440px]">
+        <div className="watch-main min-w-0">
+          <button className="btn-ghost btn-sm w-fit mb-3 sm:mb-4" onClick={() => nav("/channels")}>← Channels</button>
+          <div className="player-wrap">
+            <PlayerBox
+              cid={cid}
+              title={catchTitle ? `${name} · ${catchTitle}` : name}
+              logoUrl={channelObj?.logoUrl}
+              channelNumber={channelObj?.channelNumber || card?.channelNumber}
+              badge={digits}
+              prevChannel={list.length > 1 ? prevChannel : undefined}
+              nextChannel={list.length > 1 ? nextChannel : undefined}
+            />
+          </div>
+          <div className="card mt-2 lg:mt-4">
             {/* Live channel identity: logo, channel name, and Ch number */}
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
@@ -224,7 +227,7 @@ export function WatchPage() {
           </div>
         </div>
 
-        <aside className="min-w-0">
+        <aside className="min-w-0 mt-4 lg:mt-11">
           <div className="flex gap-1 mb-2">
             {(["guide", "channels"] as const).map((s) => (
               <button key={s} onClick={() => pickSide(s)} className={`tab ${side === s ? "active" : ""}`}>{s === "guide" ? "Programme guide" : "Channels"}</button>
@@ -1078,6 +1081,163 @@ function PlayerBox({
   const activeSource = currentBackupSources[currentBackupIndex];
   const altSourceIndex = currentBackupSources.findIndex((_, i) => i !== currentBackupIndex);
 
+  const settingsContent = (
+    <div className="space-y-3">
+      {/* Quality */}
+      <div>
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Quality</div>
+        <div className="grid grid-cols-4 gap-1">
+          {FIXED_QUALITY_PRESETS.map((q) => {
+            const active = curQuality === q.height;
+            return (
+              <button
+                key={q.label}
+                type="button"
+                onClick={() => pickQuality(q)}
+                className={`px-1.5 py-1.5 rounded text-xs font-medium transition-colors ${active ? "bg-accent text-accent-fg" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+              >
+                {q.label}
+              </button>
+            );
+          })}
+        </div>
+        {qualities.length > 1 && (
+          <div className="text-[10px] text-white/50 mt-1">
+            Stream ladders: {qualities.filter((q) => q.height !== "auto").map((q) => q.label).join(", ")}
+          </div>
+        )}
+      </div>
+
+      {/* View */}
+      <div className="border-t border-white/10 pt-2.5">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">View</div>
+        <div className="grid grid-cols-3 gap-1">
+          {viewModes.map((mode) => {
+            const active = zoomMode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => pickZoom(mode)}
+                className={`px-2 py-1.5 rounded text-xs font-medium capitalize transition-colors ${active ? "bg-accent text-accent-fg" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+              >
+                {mode}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Source */}
+      <div className="border-t border-white/10 pt-2.5">
+        <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Source</div>
+        {currentBackupSources.length > 0 ? (
+          <div className="flex flex-col gap-1">
+            {currentBackupSources.map((source, i) => {
+              const active = i === currentBackupIndex;
+              const roleLabel = i === 0 ? "Primary" : `Backup ${i}`;
+              return (
+                <button
+                  key={`${source.channelId}-${i}`}
+                  type="button"
+                  onClick={() => {
+                    showFlash(`Source: ${source.name}`);
+                    void loadSource(i, { allowAutoFallback: false, allowHdDrop: false });
+                  }}
+                  className={`flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded text-xs transition-colors ${active ? "bg-accent text-accent-fg font-semibold" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+                >
+                  <span className="truncate">{source.name}</span>
+                  <span className={`text-[10px] shrink-0 ${active ? "opacity-85" : "text-white/55"}`}>{roleLabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="text-xs text-white/55">Loading stream source…</div>
+        )}
+      </div>
+
+      {/* Audio & Subtitles */}
+      <div className="border-t border-white/10 pt-2.5 space-y-2">
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Audio</div>
+          {audioLangs.length > 0 ? (
+            <div className="flex flex-wrap gap-1">
+              {audioLangs.map((l) => {
+                const active = curLang === l;
+                return (
+                  <button
+                    key={l}
+                    type="button"
+                    onClick={() => pickLang(l)}
+                    className={`px-2 py-1 rounded text-xs transition-colors ${active ? "bg-accent text-accent-fg font-medium" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+                  >
+                    {langName(l)}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="text-xs text-white/55">Default</div>
+          )}
+        </div>
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Subtitles</div>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => pickSubtitle(-1)}
+              className={`px-2 py-1 rounded text-xs transition-colors ${curSubtitle < 0 ? "bg-accent text-accent-fg font-medium" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+            >
+              Off
+            </button>
+            {subtitles.map((s) => {
+              const active = curSubtitle === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => pickSubtitle(s.id)}
+                  className={`px-2 py-1 rounded text-xs transition-colors ${active ? "bg-accent text-accent-fg font-medium" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Toggles */}
+      <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={lowLatency}
+          onClick={toggleLowLatency}
+          className="flex items-center justify-between w-full px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 text-xs transition-colors"
+        >
+          <span>Low latency mode</span>
+          <span className={`w-8 h-4 rounded-full p-0.5 flex items-center transition-colors ${lowLatency ? "bg-accent justify-end" : "bg-white/25 justify-start"}`}>
+            <span className="w-3 h-3 rounded-full bg-white shadow" />
+          </span>
+        </button>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={showStreamInfo}
+          onClick={toggleStreamInfo}
+          className="flex items-center justify-between w-full px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 text-xs transition-colors"
+        >
+          <span>Stream info</span>
+          <span className={`w-8 h-4 rounded-full p-0.5 flex items-center transition-colors ${showStreamInfo ? "bg-accent justify-end" : "bg-white/25 justify-start"}`}>
+            <span className="w-3 h-3 rounded-full bg-white shadow" />
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div
       ref={boxRef}
@@ -1309,168 +1469,41 @@ function PlayerBox({
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1A2 2 0 1 1 6.9 4l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 20.9 6l-.1.1a1.7 1.7 0 0 0-.3 1.9V8a1.7 1.7 0 0 0 1.5 1H22a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
               </button>
-              {menu && (
+              {menu && isFullscreen && (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
                   <div
                     role="dialog"
                     aria-label="Player settings"
-                    className="absolute bottom-11 right-0 z-20 w-72 max-w-[calc(100vw-2rem)] max-h-[min(70vh,420px)] overflow-y-auto rounded-lg border border-white/15 bg-black/90 backdrop-blur-md text-white shadow-xl p-3 space-y-3"
+                    className="absolute bottom-11 right-0 z-20 w-72 max-w-[calc(100vw-2rem)] max-h-[min(calc(100dvh-4.5rem),420px)] overflow-y-auto rounded-lg border border-white/15 bg-black/90 backdrop-blur-md text-white shadow-xl p-3"
                   >
-                    {/* Quality */}
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Quality</div>
-                      <div className="grid grid-cols-4 gap-1">
-                        {FIXED_QUALITY_PRESETS.map((q) => {
-                          const active = curQuality === q.height;
-                          return (
-                            <button
-                              key={q.label}
-                              type="button"
-                              onClick={() => pickQuality(q)}
-                              className={`px-1.5 py-1.5 rounded text-xs font-medium transition-colors ${active ? "bg-accent text-accent-fg" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
-                            >
-                              {q.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      {qualities.length > 1 && (
-                        <div className="text-[10px] text-white/50 mt-1">
-                          Stream ladders: {qualities.filter((q) => q.height !== "auto").map((q) => q.label).join(", ")}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* View */}
-                    <div className="border-t border-white/10 pt-2.5">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">View</div>
-                      <div className="grid grid-cols-3 gap-1">
-                        {viewModes.map((mode) => {
-                          const active = zoomMode === mode;
-                          return (
-                            <button
-                              key={mode}
-                              type="button"
-                              onClick={() => pickZoom(mode)}
-                              className={`px-2 py-1.5 rounded text-xs font-medium capitalize transition-colors ${active ? "bg-accent text-accent-fg" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
-                            >
-                              {mode}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Source */}
-                    <div className="border-t border-white/10 pt-2.5">
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Source</div>
-                      {currentBackupSources.length > 0 ? (
-                        <div className="flex flex-col gap-1">
-                          {currentBackupSources.map((source, i) => {
-                            const active = i === currentBackupIndex;
-                            const roleLabel = i === 0 ? "Primary" : `Backup ${i}`;
-                            return (
-                              <button
-                                key={`${source.channelId}-${i}`}
-                                type="button"
-                                onClick={() => {
-                                  showFlash(`Source: ${source.name}`);
-                                  void loadSource(i, { allowAutoFallback: false, allowHdDrop: false });
-                                }}
-                                className={`flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded text-xs transition-colors ${active ? "bg-accent text-accent-fg font-semibold" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
-                              >
-                                <span className="truncate">{source.name}</span>
-                                <span className={`text-[10px] shrink-0 ${active ? "opacity-85" : "text-white/55"}`}>{roleLabel}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <div className="text-xs text-white/55">Loading stream source…</div>
-                      )}
-                    </div>
-
-                    {/* Audio & Subtitles */}
-                    <div className="border-t border-white/10 pt-2.5 space-y-2">
-                      <div>
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Audio</div>
-                        {audioLangs.length > 0 ? (
-                          <div className="flex flex-wrap gap-1">
-                            {audioLangs.map((l) => {
-                              const active = curLang === l;
-                              return (
-                                <button
-                                  key={l}
-                                  type="button"
-                                  onClick={() => pickLang(l)}
-                                  className={`px-2 py-1 rounded text-xs transition-colors ${active ? "bg-accent text-accent-fg font-medium" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
-                                >
-                                  {langName(l)}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          <div className="text-xs text-white/55">Default</div>
-                        )}
-                      </div>
-                      <div>
-                        <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Subtitles</div>
-                        <div className="flex flex-wrap gap-1">
-                          <button
-                            type="button"
-                            onClick={() => pickSubtitle(-1)}
-                            className={`px-2 py-1 rounded text-xs transition-colors ${curSubtitle < 0 ? "bg-accent text-accent-fg font-medium" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
-                          >
-                            Off
-                          </button>
-                          {subtitles.map((s) => {
-                            const active = curSubtitle === s.id;
-                            return (
-                              <button
-                                key={s.id}
-                                type="button"
-                                onClick={() => pickSubtitle(s.id)}
-                                className={`px-2 py-1 rounded text-xs transition-colors ${active ? "bg-accent text-accent-fg font-medium" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
-                              >
-                                {s.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Toggles */}
-                    <div className="border-t border-white/10 pt-2.5 space-y-1.5">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={lowLatency}
-                        onClick={toggleLowLatency}
-                        className="flex items-center justify-between w-full px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 text-xs transition-colors"
-                      >
-                        <span>Low latency mode</span>
-                        <span className={`w-8 h-4 rounded-full p-0.5 flex items-center transition-colors ${lowLatency ? "bg-accent justify-end" : "bg-white/25 justify-start"}`}>
-                          <span className="w-3 h-3 rounded-full bg-white shadow" />
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={showStreamInfo}
-                        onClick={toggleStreamInfo}
-                        className="flex items-center justify-between w-full px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 text-xs transition-colors"
-                      >
-                        <span>Stream info</span>
-                        <span className={`w-8 h-4 rounded-full p-0.5 flex items-center transition-colors ${showStreamInfo ? "bg-accent justify-end" : "bg-white/25 justify-start"}`}>
-                          <span className="w-3 h-3 rounded-full bg-white shadow" />
-                        </span>
-                      </button>
-                    </div>
+                    {settingsContent}
                   </div>
                 </>
+              )}
+              {menu && !isFullscreen && createPortal(
+                <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 sm:p-4">
+                  <div className="fixed inset-0 bg-black/60 backdrop-blur-[1px]" onClick={() => setMenu(false)} />
+                  <div
+                    role="dialog"
+                    aria-label="Player settings"
+                    className="relative z-10 w-full max-w-sm sm:w-80 max-h-[82dvh] overflow-y-auto rounded-xl border border-white/15 bg-[#0f1117]/95 backdrop-blur-md text-white shadow-2xl p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-white/10">
+                      <span className="text-sm font-semibold">Player settings</span>
+                      <button
+                        type="button"
+                        onClick={() => setMenu(false)}
+                        aria-label="Close settings"
+                        className="w-7 h-7 rounded-md grid place-items-center text-white/75 hover:text-white hover:bg-white/15 transition-colors"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 6 6 18M6 6l12 12" /></svg>
+                      </button>
+                    </div>
+                    {settingsContent}
+                  </div>
+                </div>,
+                document.body
               )}
             </div>
             <button

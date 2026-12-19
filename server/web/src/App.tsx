@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Routes, Route, Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { api, API_BASE, apiUrl, type AccessCode, type Channel, type ProblemReport } from "./api";
+import { api, API_BASE, apiUrl, type AccessCode, type Channel, type CustomPlaylist, type ProblemReport } from "./api";
 import { WatchPage } from "./Player";
 import { GuidePage } from "./Guide";
 import {
@@ -8,7 +8,7 @@ import {
   IconCopy, IconPlus, IconTrash, IconRefresh, IconCheck, IconGuide, IconDownload, IconList, categoryIcon,
 } from "./Icons";
 import { useLangFilter, LanguageMenu, usePrefQuality, QualitySelect, CategoryMenu } from "./lang";
-import { loadChannels, cardLanguages, feedFor, readRecent, type Card } from "./channels";
+import { loadChannels, invalidateClientChannels, cardLanguages, feedFor, readRecent, type Card } from "./channels";
 import { ChannelLogo } from "./ProgramVisuals";
 
 /* ── theme ─────────────────────────────────────────────────────────────── */
@@ -311,6 +311,7 @@ function Account() {
   const [step, setStep] = useState<1 | 2>(1);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [authEnabled, setAuthEnabled] = useState(false); const [newPw, setNewPw] = useState("");
+  const [playlistVersion, setPlaylistVersion] = useState(0);
 
   const refresh = () => api.adminStatus().then(setSt).catch(() => {});
   useEffect(() => { refresh(); api.setupState().then((s) => setAuthEnabled(s.authEnabled)).catch(() => {}); }, []);
@@ -393,7 +394,8 @@ function Account() {
         {/* Wide panels that need the full row. */}
         <div className="grid gap-5 mt-5">
           <CodesCard />
-          <M3uCard />
+          <CustomPlaylistsCard onChanged={() => setPlaylistVersion((v) => v + 1)} />
+          <M3uCard refreshKey={playlistVersion} />
           <ReportsCard />
         </div>
       </div>
@@ -521,7 +523,268 @@ function CheckList({ options, selected, onToggle }: { options: string[]; selecte
   );
 }
 
-function M3uCard() {
+const MAX_M3U_UPLOAD_BYTES = 5 * 1024 * 1024;
+
+function CustomPlaylistsCard({ onChanged }: { onChanged: () => void }) {
+  const [playlists, setPlaylists] = useState<CustomPlaylist[]>([]);
+  const [mode, setMode] = useState<"url" | "upload">("url");
+  const [urlName, setUrlName] = useState("");
+  const [url, setUrl] = useState("");
+  const [uploadName, setUploadName] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+
+  const load = useCallback(() => {
+    api.customPlaylists().then((r) => setPlaylists(r.playlists ?? [])).catch(() => {});
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const notifyUpdated = () => {
+    invalidateClientChannels();
+    onChanged();
+  };
+
+  const addUrl = async () => {
+    setMsg(null);
+    const trimmed = url.trim();
+    if (!trimmed || !/^https?:\/\//i.test(trimmed)) {
+      setMsg({ text: "Enter a valid http:// or https:// M3U playlist URL.", ok: false });
+      return;
+    }
+    setBusy(true);
+    try {
+      const r = await api.addPlaylistUrl(urlName.trim(), trimmed);
+      setPlaylists(r.playlists ?? []);
+      setUrlName("");
+      setUrl("");
+      setMsg({ text: `Added "${r.playlist.name}" (${r.playlist.channelCount} channels).`, ok: true });
+      notifyUpdated();
+    } catch (e: any) {
+      setMsg({ text: e?.message || "Failed to add playlist URL.", ok: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setMsg(null);
+    const file = e.target.files?.[0] ?? null;
+    if (!file) {
+      setSelectedFile(null);
+      return;
+    }
+    if (file.size > MAX_M3U_UPLOAD_BYTES) {
+      setSelectedFile(null);
+      e.target.value = "";
+      setMsg({ text: "Playlist file is larger than 5 MB.", ok: false });
+      return;
+    }
+    setSelectedFile(file);
+    if (!uploadName.trim()) {
+      setUploadName(file.name.replace(/\.(m3u8?|txt)$/i, ""));
+    }
+  };
+
+  const uploadFile = async () => {
+    setMsg(null);
+    if (!selectedFile) {
+      setMsg({ text: "Select an .m3u or .m3u8 playlist file first.", ok: false });
+      return;
+    }
+    setBusy(true);
+    try {
+      const content = await selectedFile.text();
+      if (!content.trim()) {
+        setMsg({ text: "The selected playlist file is empty.", ok: false });
+        return;
+      }
+      const r = await api.uploadPlaylist(uploadName.trim(), selectedFile.name, content);
+      setPlaylists(r.playlists ?? []);
+      setUploadName("");
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setMsg({ text: `Uploaded "${r.playlist.name}" (${r.playlist.channelCount} channels).`, ok: true });
+      notifyUpdated();
+    } catch (e: any) {
+      setMsg({ text: e?.message || "Failed to upload playlist file.", ok: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const refreshUrls = async () => {
+    setMsg(null);
+    setBusy(true);
+    try {
+      const r = await api.refreshPlaylists();
+      setPlaylists(r.playlists ?? []);
+      const summary = r.failed > 0
+        ? `Refreshed ${r.updated} playlist${r.updated === 1 ? "" : "s"} (${r.failed} failed).`
+        : `Refreshed ${r.updated} playlist${r.updated === 1 ? "" : "s"}.`;
+      setMsg({ text: summary, ok: r.failed === 0 });
+      notifyUpdated();
+    } catch (e: any) {
+      setMsg({ text: e?.message || "Failed to refresh playlists.", ok: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (p: CustomPlaylist) => {
+    setMsg(null);
+    setBusy(true);
+    try {
+      const r = await api.deletePlaylist(p.id);
+      setPlaylists(r.playlists ?? []);
+      setMsg({ text: `Removed "${p.name}".`, ok: true });
+      notifyUpdated();
+    } catch (e: any) {
+      setMsg({ text: e?.message || "Failed to remove playlist.", ok: false });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const hasRemote = playlists.some((p) => p.type === "url");
+
+  return (
+    <div className="card">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <IconPlus size={18} className="text-muted" />
+          <h3>Import M3U playlists</h3>
+        </div>
+        {hasRemote && (
+          <button className="btn-secondary btn-sm" disabled={busy} onClick={refreshUrls}>
+            <IconRefresh size={14} /> Refresh URLs
+          </button>
+        )}
+      </div>
+      <p className="text-muted text-sm mt-1">
+        Add a remote M3U playlist URL or upload a local <code>.m3u</code> / <code>.m3u8</code> file to load those channels into the player.
+      </p>
+
+      <div className="tabs mt-4" role="tablist" aria-label="Import M3U mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "url"}
+          className={`tab ${mode === "url" ? "active" : ""}`}
+          onClick={() => { setMode("url"); setMsg(null); }}
+        >
+          Add URL
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === "upload"}
+          className={`tab ${mode === "upload" ? "active" : ""}`}
+          onClick={() => { setMode("upload"); setMsg(null); }}
+        >
+          Upload file
+        </button>
+      </div>
+
+      {mode === "url" ? (
+        <div className="grid grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)_auto] gap-2.5 mt-4 items-end">
+          <div>
+            <label className="text-sm text-muted">Name (optional)</label>
+            <input
+              className="input mt-1"
+              placeholder="e.g. Sports IPTV"
+              value={urlName}
+              onChange={(e) => setUrlName(e.target.value)}
+            />
+          </div>
+          <div className="min-w-0">
+            <label className="text-sm text-muted">Playlist M3U URL</label>
+            <input
+              className="input mt-1 font-mono text-sm"
+              placeholder="https://example.com/playlist.m3u"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && !busy && void addUrl()}
+            />
+          </div>
+          <button className="btn-primary shrink-0" disabled={busy} onClick={addUrl}>
+            <IconPlus /> {busy ? "Adding…" : "Add URL"}
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)_auto] gap-2.5 mt-4 items-end">
+          <div>
+            <label className="text-sm text-muted">Name (optional)</label>
+            <input
+              className="input mt-1"
+              placeholder="e.g. My M3U list"
+              value={uploadName}
+              onChange={(e) => setUploadName(e.target.value)}
+            />
+          </div>
+          <div className="min-w-0">
+            <label className="text-sm text-muted">M3U file (.m3u, .m3u8, max 5 MB)</label>
+            <div className="mt-1 flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".m3u,.m3u8,.txt,audio/x-mpegurl,application/vnd.apple.mpegurl,text/plain"
+                onChange={onFilePick}
+                className="input !h-auto !min-h-[36px] !py-1.5 text-sm file:mr-3 file:rounded file:border-0 file:bg-surface-hover file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-fg hover:file:bg-accent hover:file:text-accent-fg"
+              />
+            </div>
+          </div>
+          <button className="btn-primary shrink-0" disabled={busy || !selectedFile} onClick={uploadFile}>
+            <IconPlus /> {busy ? "Uploading…" : "Upload"}
+          </button>
+        </div>
+      )}
+
+      {msg && (
+        <p className={`text-sm mt-3 ${msg.ok ? "text-success" : "text-error"}`}>{msg.text}</p>
+      )}
+
+      {playlists.length > 0 && (
+        <div className="mt-4 divide-y divide-border rounded-lg border border-border overflow-hidden">
+          {playlists.map((p) => (
+            <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 bg-surface-2/40">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-sm truncate">{p.name}</span>
+                  <span className="badge">{p.type === "url" ? "URL" : "File"}</span>
+                  <span className="text-xs text-subtle tabular-nums">{p.channelCount} channels</span>
+                  {p.status === "error" && <span className="badge badge-error">Refresh error</span>}
+                </div>
+                <div className="text-xs text-muted font-mono truncate mt-0.5">
+                  {p.type === "url" ? p.url : p.fileName}
+                </div>
+                {p.error && <div className="text-xs text-error mt-0.5">{p.error}</div>}
+                {p.lastSync > 0 && (
+                  <div className="text-[11px] text-subtle mt-0.5">
+                    Updated {new Date(p.lastSync).toLocaleString()}
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                className="icon-btn !w-8 !h-8 !border-0 hover:!text-error shrink-0"
+                title="Remove playlist"
+                aria-label={`Remove ${p.name}`}
+                disabled={busy}
+                onClick={() => remove(p)}
+              >
+                <IconTrash />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function M3uCard({ refreshKey = 0 }: { refreshKey?: number }) {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [codes, setCodes] = useState<AccessCode[]>([]);
   const [authEnabled, setAuthEnabled] = useState(false);
@@ -537,6 +800,9 @@ function M3uCard() {
 
   useEffect(() => {
     api.channels().then((r) => setChannels(r.channels)).catch(() => {});
+  }, [refreshKey]);
+
+  useEffect(() => {
     api.codes().then((r) => { setCodes(r.codes); if (r.codes[0]) setCode(r.codes[0].code); }).catch(() => {});
     api.setupState().then((s) => setAuthEnabled(s.authEnabled)).catch(() => {});
   }, []);
