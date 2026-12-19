@@ -114,7 +114,7 @@ function GuideRow({ channel, channelId, nowMs, onPlay }: { channel: Channel; cha
     >
       {/* Channel logo and channel name */}
       <div className="flex items-center gap-3 lg:w-60 shrink-0 min-w-0">
-        <ChannelLogo src={channel.logoUrl} name={channel.name} className="h-11 w-11" />
+        <ChannelLogo src={channel.logoUrl} name={channel.name} className="h-12 w-16 sm:h-12 sm:w-20" />
         <div className="min-w-0 flex-1">
           <div className="text-sm sm:text-base font-semibold text-fg truncate">{channel.name}</div>
           {channel.channelNumber > 0 && (

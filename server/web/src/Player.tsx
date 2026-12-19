@@ -118,7 +118,7 @@ export function WatchPage() {
             {/* Live channel identity: logo, channel name, and Ch number */}
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <ChannelLogo src={channelObj?.logoUrl} name={name} className="h-12 w-12" />
+                <ChannelLogo src={channelObj?.logoUrl} name={name} className="h-14 w-20 sm:h-14 sm:w-24" />
                 <div className="min-w-0">
                   <h3 className="truncate leading-snug">{name}</h3>
                   {(channelObj?.channelNumber || card?.channelNumber) ? (
@@ -252,7 +252,7 @@ function ChannelList({ list, active, onPick }: { list: Card[]; active?: Card; on
             <button key={c.id} ref={on ? activeRef : undefined} onClick={() => onPick(c)}
               style={on ? { background: "var(--accent-soft)" } : undefined}
               className="watch-channel-item min-w-0">
-              <ChannelLogo src={c.logoUrl} name={c.name} className="h-10 w-10 sm:h-8 sm:w-8" />
+              <ChannelLogo src={c.logoUrl} name={c.name} className="watch-channel-logo h-9 w-14" />
               <div className="min-w-0 flex-1 w-full">
                 <div className="text-xs sm:text-sm font-medium line-clamp-2 sm:truncate">{c.name}</div>
                 {c.channelNumber > 0 && (
@@ -670,7 +670,7 @@ function PlayerBox({
       backupSourcesRef.current = sources;
       setCurrentBackupSources(sources);
       setCurrentBackupIndex(0);
-      await loadSource(0, { sourcesList: sources, allowAutoFallback: true, allowHdDrop: hdTry });
+      await loadSource(0, { sourcesList: sources, allowAutoFallback: true, allowHdDrop: hdTry && sources[0]?.name === "JioTV" });
     }
 
     start();
@@ -843,7 +843,7 @@ function PlayerBox({
       {/* New model top HUD bar: channel logo, name, Ch number, active source & zoom mode */}
       <div className={`player-hud-top absolute inset-x-0 top-0 px-3 py-2.5 sm:px-4 sm:py-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex items-center justify-between gap-3 transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
         <div className="flex items-center gap-2.5 min-w-0">
-          {logoUrl && <ChannelLogo src={logoUrl} name={title} className="h-8 w-8 sm:h-9 sm:w-9 border-white/25 bg-black/50" />}
+          {logoUrl && <ChannelLogo src={logoUrl} name={title} className="h-8 w-12 sm:h-9 sm:w-16" />}
           <div className="min-w-0">
             <div className="text-white text-sm sm:text-base font-semibold truncate leading-tight">{title}</div>
             <div className="flex items-center gap-2 text-[11px] text-white/75 tabular-nums">

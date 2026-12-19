@@ -200,8 +200,8 @@ function Channels() {
             {filtered.map((c) => (
               <div key={c.id} className="relative group min-w-0">
                 <button onClick={() => nav(`/watch/${feedFor(c)}`)}
-                  className="card card-hover channel-card w-full !p-4 flex flex-col items-center gap-2 aspect-[4/5] justify-center min-w-0">
-                  <ChannelLogo src={c.logoUrl} name={c.name} className="channel-card-logo h-16 w-16" />
+                  className="card card-hover channel-card w-full !pt-7 !px-2.5 !pb-3 flex flex-col items-center gap-2 aspect-[4/5] justify-center min-w-0">
+                  <ChannelLogo src={c.logoUrl} name={c.name} className="channel-card-logo w-full h-16 sm:h-[72px]" />
                   <div className="channel-card-name text-sm text-center font-medium leading-snug line-clamp-2 w-full px-0.5">{c.name}</div>
                   <div className="channel-card-meta text-subtle text-xs text-center line-clamp-1 w-full">
                     {c.variants ? `${c.variants.length} languages` : c.group}

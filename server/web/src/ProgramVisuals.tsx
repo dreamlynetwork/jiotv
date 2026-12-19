@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 export function ChannelLogo({
   src,
   name,
-  className = "h-12 w-12",
+  className = "h-12 w-20",
 }: {
   src?: string;
   name: string;
@@ -25,7 +25,7 @@ export function ChannelLogo({
 
   return (
     <div
-      className={`${className} bg-surface-2 border border-border overflow-hidden shrink-0 grid place-items-center select-none p-0.5`}
+      className={`${className} overflow-hidden shrink-0 flex items-center justify-center select-none min-w-0 min-h-0`}
     >
       {src && !failed ? (
         <img
@@ -33,11 +33,13 @@ export function ChannelLogo({
           alt={name}
           loading="lazy"
           referrerPolicy="no-referrer"
-          className="h-full w-full object-contain"
+          className="h-full w-full max-h-full max-w-full object-contain block"
           onError={() => setFailed(true)}
         />
       ) : (
-        <span className="text-xs font-semibold text-muted tracking-tight">{initials}</span>
+        <span className="h-full w-full bg-surface-2 border border-border flex items-center justify-center text-xs font-semibold text-muted tracking-tight">
+          {initials}
+        </span>
       )}
     </div>
   );
@@ -101,7 +103,7 @@ export function ProgramPreview({
             <ChannelLogo
               src={logoUrl}
               name={channelName}
-              className={compact ? "h-6 w-6" : "h-8 w-8"}
+              className={compact ? "h-7 w-12" : "h-9 w-16"}
             />
             {label && (
               <span className="text-[10px] font-medium text-muted truncate">{label}</span>
