@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import { getNativeXmltvFile } from "../jio/nativeXmltv";
 import zlib from "node:zlib";
+import { promisify } from "node:util";
 import { Readable } from "node:stream";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+
+const gzipAsync = promisify(zlib.gzip);
 import { getChannels, type Channel } from "../jio/channels";
 import { getNativeEpg } from "../jio/epg";
 import { getPlaybackInfo, proxyUpstream, proxyLicense, rewriteManifest, rewriteMpdForPlayer, manifestDir } from "../proxy/streamProxy";
@@ -314,7 +317,7 @@ export async function registerPlaylistRoutes(app: FastifyInstance): Promise<void
     const cfg = getEpgConfig();
     if (cfg.mode === "xmltv" && cfg.url) {
       try {
-        return reply.send(await getXmltvRaw(cfg.url));
+        return reply.send(await getXmltvRaw(cfg.url, cfg.refreshMinutes * 60_000));
       } catch {
         /* fall through to the channel-only guide */
       }
@@ -337,11 +340,11 @@ export async function registerPlaylistRoutes(app: FastifyInstance): Promise<void
     reply.header("content-type", "application/gzip");
     const cfg = getEpgConfig();
     if (cfg.mode === "xmltv" && cfg.url) {
-      try { return reply.send(zlib.gzipSync(await getXmltvRaw(cfg.url))); } catch { /* fall back to native */ }
+      try { return reply.send(await gzipAsync(await getXmltvRaw(cfg.url, cfg.refreshMinutes * 60_000))); } catch { /* fall back to native */ }
     }
     const file = getNativeXmltvFile();
     if (file) return sendFile(reply, file);
-    return reply.send(zlib.gzipSync(await channelOnlyXmltv()));
+    return reply.send(await gzipAsync(await channelOnlyXmltv()));
   });
 }
 

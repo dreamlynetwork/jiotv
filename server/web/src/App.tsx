@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Routes, Route, Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { api, API_BASE, apiUrl, type AccessCode, type Channel, type ProblemReport } from "./api";
 import { WatchPage } from "./Player";
@@ -12,21 +12,96 @@ import { loadChannels, cardLanguages, feedFor, readRecent, type Card } from "./c
 import { ChannelLogo } from "./ProgramVisuals";
 
 /* ── theme ─────────────────────────────────────────────────────────────── */
-function useTheme() {
-  const [theme, setTheme] = useState<"dark" | "light">(
-    (document.documentElement.getAttribute("data-theme") as "dark" | "light") || "dark"
-  );
-  const toggle = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
+type ThemeMode = "dark" | "light";
+type ThemeCtx = { theme: ThemeMode; setTheme: (t: ThemeMode) => void; toggle: () => void };
+const ThemeContext = createContext<ThemeCtx | null>(null);
+
+function readInitialTheme(): ThemeMode {
+  const attr = document.documentElement.getAttribute("data-theme");
+  if (attr === "light" || attr === "dark") return attr;
+  try {
+    const saved = localStorage.getItem("theme");
+    if (saved === "light" || saved === "dark") return saved;
+  } catch {}
+  return window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+function applyTheme(next: ThemeMode) {
+  document.documentElement.setAttribute("data-theme", next);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", next === "light" ? "#ffffff" : "#121212");
+}
+
+function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const [theme, setThemeState] = useState<ThemeMode>(readInitialTheme);
+
+  const setTheme = useCallback((next: ThemeMode) => {
+    applyTheme(next);
     try { localStorage.setItem("theme", next); } catch {}
-    setTheme(next);
-  };
-  return { theme, toggle };
+    setThemeState(next);
+  }, []);
+
+  const toggle = useCallback(() => {
+    setThemeState((cur) => {
+      const next: ThemeMode = cur === "dark" ? "light" : "dark";
+      applyTheme(next);
+      try { localStorage.setItem("theme", next); } catch {}
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  // Follow OS scheme changes only when the user hasn't saved an explicit choice, and sync across tabs.
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
+    const onScheme = (e: MediaQueryListEvent) => {
+      try {
+        const saved = localStorage.getItem("theme");
+        if (saved === "light" || saved === "dark") return;
+      } catch {}
+      const next: ThemeMode = e.matches ? "light" : "dark";
+      applyTheme(next);
+      setThemeState(next);
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "theme" && (e.newValue === "light" || e.newValue === "dark")) {
+        applyTheme(e.newValue);
+        setThemeState(e.newValue);
+      } else if (e.key === "accent" && e.newValue && ACCENT_NAMES.has(e.newValue)) {
+        document.documentElement.setAttribute("data-accent", e.newValue);
+      }
+    };
+    mq?.addEventListener("change", onScheme);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      mq?.removeEventListener("change", onScheme);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const value = useMemo(() => ({ theme, setTheme, toggle }), [theme, setTheme, toggle]);
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+}
+
+function useTheme(): ThemeCtx {
+  const ctx = useContext(ThemeContext);
+  if (!ctx) throw new Error("useTheme must be used inside ThemeProvider");
+  return ctx;
 }
 
 /* ── root ──────────────────────────────────────────────────────────────── */
 export default function App() {
+  return (
+    <ThemeProvider>
+      <AppShell />
+    </ThemeProvider>
+  );
+}
+
+function AppShell() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [state, setState] = useState<{ needsSetup: boolean; authEnabled: boolean } | null>(null);
 
@@ -116,10 +191,17 @@ function Layout({ onLogout }: { onLogout: () => void }) {
             <NavLink to="/account" className={link}><IconUser size={15} /> <span className="hidden sm:inline">Account</span></NavLink>
           </div>
         </nav>
-        {/* Theme + logout are desktop-only chrome; hidden on phones to keep the top bar clean. */}
-        <div className="hidden md:flex ml-auto items-center gap-1 sm:gap-2 shrink-0">
-          <button className="icon-btn" title="Toggle theme" onClick={toggle}>{theme === "dark" ? <IconSun /> : <IconMoon />}</button>
-          <button className="icon-btn" title="Log out" onClick={logout}><IconLogOut /></button>
+        {/* Theme toggle stays available on mobile and desktop; logout stays desktop-only to keep phone headers clean. */}
+        <div className="flex md:ml-auto items-center gap-1 sm:gap-2 shrink-0">
+          <button
+            className="icon-btn"
+            title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            onClick={toggle}
+          >
+            {theme === "dark" ? <IconSun /> : <IconMoon />}
+          </button>
+          <button className="icon-btn hidden md:inline-grid" title="Log out" aria-label="Log out" onClick={logout}><IconLogOut /></button>
         </div>
       </header>
       {/* stable both-edges keeps left/right gutters equal whether or not a scrollbar is present —
@@ -431,7 +513,7 @@ function CheckList({ options, selected, onToggle }: { options: string[]; selecte
     <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 max-h-44 overflow-auto rounded-md border border-border p-2 bg-surface-2">
       {options.map((o) => (
         <button key={o} onClick={() => onToggle(o)} className="flex items-center gap-2 min-w-0 text-left px-1.5 py-1 rounded-md text-sm hover:bg-surface-hover">
-          <span className={`w-4 h-4 shrink-0 rounded grid place-items-center border ${selected.has(o) ? "bg-accent border-accent" : "border-border-strong"}`}>{selected.has(o) && <IconCheck size={12} className="text-white" />}</span>
+          <span className={`w-4 h-4 shrink-0 rounded grid place-items-center border ${selected.has(o) ? "bg-accent border-accent" : "border-border-strong"}`}>{selected.has(o) && <IconCheck size={12} className="text-accent-fg" />}</span>
           <span className="truncate">{o}</span>
         </button>
       ))}
@@ -540,14 +622,29 @@ function M3uCard() {
 }
 
 /* ── EPG source ────────────────────────────────────────────────────────── */
+const EPG_REFRESH_OPTIONS = [1, 5, 15, 30, 60] as const;
+
+function formatIntervalLabel(mins: number): string {
+  return mins === 1 ? "1 minute" : `${mins} minutes`;
+}
+
 function EpgCard() {
-  const [cfg, setCfg] = useState<{ mode: "native" | "xmltv"; url: string; status: string; lastSync: number; channels: number } | null>(null);
+  const [cfg, setCfg] = useState<{
+    mode: "native" | "xmltv";
+    url: string;
+    refreshMinutes: number;
+    status: string;
+    lastSync: number;
+    channels: number;
+  } | null>(null);
   const [url, setUrl] = useState("");
+  const [refreshMinutes, setRefreshMinutes] = useState(30);
   const [dirty, setDirty] = useState(false);
   const [msg, setMsg] = useState("");
   const load = (syncInput = false) =>
     api.epgConfig().then((c) => {
       setCfg(c);
+      setRefreshMinutes(c.refreshMinutes || 30);
       if (syncInput || !dirty) setUrl(c.url);
     }).catch(() => {});
   useEffect(() => { load(true); }, []);
@@ -558,13 +655,22 @@ function EpgCard() {
     return () => window.clearInterval(id);
   }, [cfg?.mode, cfg?.status, dirty]);
 
-  const save = async (mode: "native" | "xmltv") => {
+  const save = async (mode: "native" | "xmltv", nextRefresh = refreshMinutes) => {
     setMsg("");
+    const trimmed = url.trim();
+    if (trimmed && !/^https?:\/\//i.test(trimmed)) {
+      setMsg("Enter a valid http:// or https:// XMLTV URL.");
+      return;
+    }
     try {
-      await api.setEpgConfig(mode, url);
+      await api.setEpgConfig(mode, trimmed, nextRefresh);
       setDirty(false);
       await load(true);
-      setMsg(mode === "xmltv" ? "Saved — automatic refresh active." : "Saved.");
+      setMsg(
+        mode === "xmltv"
+          ? `Saved — refreshes automatically every ${formatIntervalLabel(nextRefresh)}.`
+          : "Saved."
+      );
     } catch (e: any) {
       setMsg(e.message);
     }
@@ -581,11 +687,13 @@ function EpgCard() {
     }
   };
   if (!cfg) return null;
+  const activeMins = cfg.refreshMinutes || 30;
+  const busy = cfg.status === "downloading" || cfg.status === "parsing";
   return (
     <div className="card">
       <h3>EPG source</h3>
       <p className="text-muted text-sm mt-1">
-        Native = Jio’s per-channel guide. XMLTV = a downloaded guide file (.xml or .xml.gz) that refreshes automatically every 30 minutes.
+        Native = Jio’s per-channel guide. XMLTV = a downloaded guide file (.xml or .xml.gz) that refreshes automatically every {formatIntervalLabel(activeMins)}.
       </p>
       <div className="tabs mt-3">
         <button className={`tab ${cfg.mode === "native" ? "active" : ""}`} onClick={() => save("native")}>Native</button>
@@ -603,10 +711,26 @@ function EpgCard() {
         <button className="btn-secondary shrink-0" onClick={() => save(cfg.mode)}>Save</button>
       </div>
       {cfg.mode === "xmltv" && (
-        <div className="flex items-center gap-3 mt-3 flex-wrap">
-          <button className="btn-secondary" onClick={refresh}>Refresh now</button>
+        <div className="flex items-center gap-2.5 mt-3 flex-wrap">
+          <button className="btn-secondary" disabled={busy} onClick={refresh}>
+            {busy ? "Refreshing…" : "Refresh now"}
+          </button>
+          <select
+            className="input !w-auto text-sm"
+            aria-label="Auto-refresh interval"
+            value={refreshMinutes}
+            onChange={(e) => {
+              const next = Number(e.target.value);
+              setRefreshMinutes(next);
+              void save(cfg.mode, next);
+            }}
+          >
+            {EPG_REFRESH_OPTIONS.map((m) => (
+              <option key={m} value={m}>Every {formatIntervalLabel(m)}</option>
+            ))}
+          </select>
           <span className="text-subtle text-xs">
-            {cfg.status}{cfg.channels ? ` · ${cfg.channels} channels` : ""}{cfg.lastSync ? ` · ${new Date(cfg.lastSync).toLocaleString()}` : ""} · auto-refresh on
+            {cfg.status}{cfg.channels ? ` · ${cfg.channels} channels` : ""}{cfg.lastSync ? ` · ${new Date(cfg.lastSync).toLocaleString()}` : ""} · auto-refresh every {activeMins} min
           </span>
         </div>
       )}
@@ -617,29 +741,67 @@ function EpgCard() {
 
 /* ── HTTPS ─────────────────────────────────────────────────────────────── */
 /* ── appearance (this browser only) ────────────────────────────────────── */
-const ACCENTS = [["amber", "#f0a12e"], ["purple", "#b48cff"], ["blue", "#6ca8ff"], ["green", "#5fcb86"], ["rose", "#ff7a90"], ["teal", "#3cc8c0"]] as const;
+const ACCENTS = [
+  ["amber", "#f0a12e", "#b45309"],
+  ["purple", "#b48cff", "#7c3aed"],
+  ["blue", "#6ca8ff", "#2563eb"],
+  ["green", "#5fcb86", "#15803d"],
+  ["rose", "#ff7a90", "#e11d48"],
+  ["teal", "#3cc8c0", "#0f766e"],
+] as const;
+const ACCENT_NAMES = new Set<string>(ACCENTS.map(([name]) => name));
+
 function AppearanceCard() {
-  const { theme, toggle } = useTheme();
-  const [accent, setAccent] = useState(() => document.documentElement.getAttribute("data-accent") || "amber");
+  const { theme, setTheme } = useTheme();
+  const [accent, setAccent] = useState(() => {
+    const cur = document.documentElement.getAttribute("data-accent") || "amber";
+    return ACCENT_NAMES.has(cur) ? cur : "amber";
+  });
   const pick = (a: string) => {
     document.documentElement.setAttribute("data-accent", a);
     try { localStorage.setItem("accent", a); } catch {}
     setAccent(a);
   };
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "accent" && e.newValue && ACCENT_NAMES.has(e.newValue)) setAccent(e.newValue);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
   return (
     <div className="card">
       <h3>Appearance</h3>
       <p className="text-muted text-sm mt-1">Saved in this browser.</p>
       <div className="flex items-center gap-2 mt-4" role="radiogroup" aria-label="Accent colour">
-        {ACCENTS.map(([name, hex]) => (
+        {ACCENTS.map(([name, darkHex, lightHex]) => (
           <button key={name} role="radio" aria-checked={accent === name} aria-label={name} title={name[0].toUpperCase() + name.slice(1)} onClick={() => pick(name)}
             className="w-9 h-9 rounded-full grid place-items-center border-2 transition-transform hover:scale-105"
-            style={{ background: hex, borderColor: accent === name ? "var(--foreground)" : "transparent" }}>
-            {accent === name && <IconCheck size={16} className="text-black/80" />}
+            style={{ background: theme === "light" ? lightHex : darkHex, borderColor: accent === name ? "var(--foreground)" : "transparent" }}>
+            {accent === name && <IconCheck size={16} className="text-accent-fg" />}
           </button>
         ))}
       </div>
-      <button className="btn-secondary mt-4" onClick={toggle}>{theme === "dark" ? <IconSun /> : <IconMoon />} {theme === "dark" ? "Light mode" : "Dark mode"}</button>
+      <div className="tabs mt-4" role="radiogroup" aria-label="Theme mode">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={theme === "dark"}
+          className={`tab ${theme === "dark" ? "active" : ""}`}
+          onClick={() => setTheme("dark")}
+        >
+          <IconMoon size={15} /> Dark
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={theme === "light"}
+          className={`tab ${theme === "light" ? "active" : ""}`}
+          onClick={() => setTheme("light")}
+        >
+          <IconSun size={15} /> Light
+        </button>
+      </div>
     </div>
   );
 }

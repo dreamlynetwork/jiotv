@@ -26,7 +26,7 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
       const cfg = getEpgConfig();
       if (cfg.mode === "xmltv" && cfg.url) {
         try {
-          await ensureXmltvFresh(cfg.url, { backgroundIfCached: true });
+          await ensureXmltvFresh(cfg.url, { maxAgeMs: cfg.refreshMinutes * 60_000, backgroundIfCached: true });
         } catch {
           /* fall back to existing cache or native Jio EPG */
         }
@@ -40,7 +40,11 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
   // EPG source config + XMLTV refresh.
   app.get("/api/admin/epg", { preHandler: requireAdmin }, async () => ({ ...getEpgConfig(), ...xmltvStatus() }));
   app.post("/api/admin/epg", { preHandler: requireAdmin }, async (req, reply) => {
-    const { mode, url } = (req.body ?? {}) as { mode?: "native" | "xmltv"; url?: string };
+    const { mode, url, refreshMinutes } = (req.body ?? {}) as {
+      mode?: "native" | "xmltv";
+      url?: string;
+      refreshMinutes?: number;
+    };
     const cleanUrl = (url ?? "").trim();
     if (cleanUrl) {
       try {
@@ -49,10 +53,10 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
         return reply.code(400).send({ error: (e as Error).message });
       }
     }
-    setEpgConfig(mode === "xmltv" ? "xmltv" : "native", cleanUrl);
+    setEpgConfig(mode === "xmltv" ? "xmltv" : "native", cleanUrl, refreshMinutes);
     const cfg = getEpgConfig();
     if (cfg.mode === "xmltv") refreshXmltv(cfg.url).catch(() => {}); // fire-and-forget download
-    return { ok: true, ...xmltvStatus() };
+    return { ok: true, ...cfg, ...xmltvStatus() };
   });
   app.post("/api/admin/epg/refresh", { preHandler: requireAdmin }, async (_req, reply) => {
     const cfg = getEpgConfig();

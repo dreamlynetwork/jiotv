@@ -1,6 +1,13 @@
 import type { EpgProgram } from "./extraCatalog";
 
-export const XMLTV_REFRESH_INTERVAL_MS = 30 * 60_000;
+export const DEFAULT_XMLTV_REFRESH_MINUTES = 30;
+export const XMLTV_REFRESH_INTERVAL_MS = DEFAULT_XMLTV_REFRESH_MINUTES * 60_000;
+
+export function normalizeXmltvRefreshMinutes(value: unknown): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return DEFAULT_XMLTV_REFRESH_MINUTES;
+  return Math.min(1440, Math.max(1, Math.round(n)));
+}
 
 export function parseXmltvDate(s: string): number {
   const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:\s*([+-]\d{4}))?/.exec(s.trim());

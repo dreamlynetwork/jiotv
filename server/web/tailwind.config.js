@@ -19,6 +19,7 @@ export default {
       subtle: "var(--subtle-foreground)",
       accent: "var(--accent)",
       "accent-strong": "var(--accent-strong)",
+      "accent-fg": "var(--accent-foreground)",
       success: "var(--success)",
       warning: "var(--warning)",
       error: "var(--error)",

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { config } from "../config";
+import { normalizeXmltvRefreshMinutes } from "../jio/xmltvParser";
 
 /**
  * File-backed server config so login/setup is done in the browser — no .env editing required
@@ -17,19 +18,27 @@ interface FileConfig {
   // EPG source: "native" (per-channel Jio EPG) or "xmltv" (a downloaded XMLTV guide).
   epgMode?: "native" | "xmltv";
   epgUrl?: string;
+  epgRefreshMinutes?: number;
 }
 
 const DEFAULT_EPG_URL = "https://avkb.short.gy/epg.xml.gz";
 
-export function getEpgConfig(): { mode: "native" | "xmltv"; url: string } {
+export function getEpgConfig(): { mode: "native" | "xmltv"; url: string; refreshMinutes: number } {
   const c = load();
-  return { mode: c.epgMode ?? "native", url: c.epgUrl ?? DEFAULT_EPG_URL };
+  return {
+    mode: c.epgMode ?? "native",
+    url: c.epgUrl ?? DEFAULT_EPG_URL,
+    refreshMinutes: normalizeXmltvRefreshMinutes(c.epgRefreshMinutes),
+  };
 }
 
-export function setEpgConfig(mode: "native" | "xmltv", url: string): void {
+export function setEpgConfig(mode: "native" | "xmltv", url: string, refreshMinutes?: number): void {
   const c = load();
   c.epgMode = mode;
   c.epgUrl = url || DEFAULT_EPG_URL;
+  if (refreshMinutes !== undefined) {
+    c.epgRefreshMinutes = normalizeXmltvRefreshMinutes(refreshMinutes);
+  }
   save(c);
 }
 

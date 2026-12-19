@@ -1,5 +1,54 @@
 import { useEffect, useState } from "react";
 
+const lightLogoCache = new Map<string, boolean>();
+
+function detectLightLogo(src: string, onDone: (isLight: boolean) => void): () => void {
+  if (lightLogoCache.has(src)) {
+    onDone(lightLogoCache.get(src)!);
+    return () => {};
+  }
+  let cancelled = false;
+  const probe = new Image();
+  probe.crossOrigin = "anonymous";
+  probe.referrerPolicy = "no-referrer";
+  probe.onload = () => {
+    if (cancelled) return;
+    try {
+      const size = 32;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      ctx.drawImage(probe, 0, 0, size, size);
+      const { data } = ctx.getImageData(0, 0, size, size);
+      let transparent = 0;
+      let visible = 0;
+      let light = 0;
+      const total = size * size;
+      for (let i = 0; i < data.length; i += 4) {
+        const a = data[i + 3];
+        if (a < 200) transparent++;
+        if (a >= 32) {
+          visible++;
+          const lum = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+          if (lum >= 205) light++;
+        }
+      }
+      const isLight = transparent >= total * 0.15 && visible > 0 && light / visible >= 0.65;
+      lightLogoCache.set(src, isLight);
+      onDone(isLight);
+    } catch {
+      lightLogoCache.set(src, false);
+    }
+  };
+  probe.onerror = () => {
+    if (!cancelled) lightLogoCache.set(src, false);
+  };
+  probe.src = src;
+  return () => { cancelled = true; };
+}
+
 /**
  * Channel logo with a clean monogram fallback so missing or hotlink-blocked
  * images never leave a broken frame or blank gap.
@@ -8,13 +57,22 @@ export function ChannelLogo({
   src,
   name,
   className = "h-12 w-20",
+  surface = "card",
 }: {
   src?: string;
   name: string;
   className?: string;
+  surface?: "card" | "hud";
 }) {
   const [failed, setFailed] = useState(false);
-  useEffect(() => { setFailed(false); }, [src]);
+  const [isLight, setIsLight] = useState(() => (src ? Boolean(lightLogoCache.get(src)) : false));
+
+  useEffect(() => {
+    setFailed(false);
+    setIsLight(src ? Boolean(lightLogoCache.get(src)) : false);
+    if (!src || surface === "hud") return;
+    return detectLightLogo(src, setIsLight);
+  }, [src, surface]);
 
   const initials = name
     .trim()
@@ -23,21 +81,24 @@ export function ChannelLogo({
     .map((w) => w[0]?.toUpperCase() ?? "")
     .join("") || "TV";
 
+  const frameClass = surface === "hud" ? "channel-logo-frame-hud" : "channel-logo-frame";
+
   return (
     <div
-      className={`${className} overflow-hidden shrink-0 flex items-center justify-center select-none min-w-0 min-h-0`}
+      className={`${className} channel-logo ${frameClass} overflow-visible p-[2px] shrink-0 flex items-center justify-center select-none min-w-0 min-h-0`}
     >
       {src && !failed ? (
         <img
           src={src}
           alt={name}
           loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
-          className="h-full w-full max-h-full max-w-full object-contain block"
+          className={`h-full w-full max-h-full max-w-full object-contain block${isLight ? " logo-light" : ""}`}
           onError={() => setFailed(true)}
         />
       ) : (
-        <span className="h-full w-full bg-surface-2 border border-border flex items-center justify-center text-xs font-semibold text-muted tracking-tight">
+        <span className="h-full w-full flex items-center justify-center text-xs font-semibold tracking-tight">
           {initials}
         </span>
       )}

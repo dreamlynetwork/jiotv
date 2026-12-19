@@ -1,7 +1,10 @@
 import zlib from "node:zlib";
+import { promisify } from "node:util";
 import type { EpgProgram } from "./epg";
 import { assertSafeExternalUrl } from "../util/safeUrl";
 import { parseXmltvText, XMLTV_REFRESH_INTERVAL_MS } from "./xmltvParser";
+
+const gunzipAsync = promisify(zlib.gunzip);
 
 /**
  * Optional XMLTV EPG source. Downloads an .xml or .xml.gz guide, parses <programme> elements within a
@@ -40,7 +43,7 @@ export async function refreshXmltv(url: string): Promise<void> {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       let buf = Buffer.from(await res.arrayBuffer());
-      if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf); // gzip magic bytes
+      if (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) buf = Buffer.from(await gunzipAsync(buf)); // gzip magic bytes
       const text = buf.toString("utf8");
 
       status = "parsing";
@@ -83,8 +86,9 @@ export async function ensureXmltvFresh(
   if (!urlChanged && lastSync > 0 && !stale) return;
 
   if (!urlChanged && opts?.backgroundIfCached && rawXmlText) {
-    // Avoid hammering a failing URL on every channel click: retry at most every 5 minutes in background.
-    if (Date.now() - lastAttempt >= 5 * 60_000) {
+    // Avoid hammering a failing URL on every channel click while respecting shorter refresh intervals.
+    const retryDelay = Math.min(5 * 60_000, Math.max(60_000, maxAgeMs));
+    if (Date.now() - lastAttempt >= retryDelay) {
       void refreshXmltv(cleanUrl).catch(() => {});
     }
     return;
@@ -94,8 +98,8 @@ export async function ensureXmltvFresh(
 }
 
 /** Returns the cached raw XMLTV document for external players, auto-refreshing when stale or URL changed. */
-export async function getXmltvRaw(url: string): Promise<string> {
-  await ensureXmltvFresh(url);
+export async function getXmltvRaw(url: string, maxAgeMs?: number): Promise<string> {
+  await ensureXmltvFresh(url, maxAgeMs !== undefined ? { maxAgeMs } : undefined);
   return rawXmlText;
 }
 
@@ -109,18 +113,21 @@ export function xmltvStatus() {
 
 /**
  * Starts the automatic XMLTV refresh scheduler. Immediately syncs at boot if `mode === "xmltv"`,
- * and checks every 5 minutes so stale guides refresh every 30 minutes automatically (and failed
- * syncs recover quickly).
+ * and checks every minute so configured refresh intervals (1 min to 24 h) fire on time without
+ * delaying new URL changes.
  */
-export function startXmltvScheduler(getConfig: () => { mode: "native" | "xmltv"; url: string }): void {
+export function startXmltvScheduler(
+  getConfig: () => { mode: "native" | "xmltv"; url: string; refreshMinutes?: number }
+): void {
   const tick = () => {
     const cfg = getConfig();
     if (cfg.mode !== "xmltv" || !cfg.url.trim()) return;
     const cleanUrl = cfg.url.trim();
+    const intervalMs = cfg.refreshMinutes ? Math.max(60_000, cfg.refreshMinutes * 60_000) : XMLTV_REFRESH_INTERVAL_MS;
     const urlChanged = cachedUrl !== cleanUrl;
-    const stale = lastSync === 0 || Date.now() - lastSync >= XMLTV_REFRESH_INTERVAL_MS;
-    const retryDue = Date.now() - lastAttempt >= 5 * 60_000;
-    if ((urlChanged || stale) && (lastSync === 0 || retryDue)) {
+    const stale = lastSync === 0 || Date.now() - lastSync >= intervalMs;
+    const retryDue = Date.now() - lastAttempt >= Math.min(5 * 60_000, intervalMs);
+    if (urlChanged || (stale && (lastSync === 0 || retryDue))) {
       void refreshXmltv(cleanUrl).catch((err) => {
         console.warn("[epg] automatic XMLTV refresh failed:", (err as Error).message);
       });
@@ -129,7 +136,7 @@ export function startXmltvScheduler(getConfig: () => { mode: "native" | "xmltv";
 
   tick();
   if (!refreshTimer) {
-    refreshTimer = setInterval(tick, 5 * 60_000);
+    refreshTimer = setInterval(tick, 60_000);
     refreshTimer.unref();
   }
 }

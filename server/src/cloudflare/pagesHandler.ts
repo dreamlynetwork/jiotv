@@ -10,7 +10,13 @@ import {
   type EpgProgram,
   type ExtraChannel,
 } from "../jio/extraCatalog";
-import { decodeXmltvPayload, parseXmltvText, XMLTV_REFRESH_INTERVAL_MS } from "../jio/xmltvParser";
+import {
+  decodeXmltvPayload,
+  DEFAULT_XMLTV_REFRESH_MINUTES,
+  normalizeXmltvRefreshMinutes,
+  parseXmltvText,
+  XMLTV_REFRESH_INTERVAL_MS,
+} from "../jio/xmltvParser";
 import { isJioUpstream, rewriteManifest, rewriteMpdForPlayer } from "../proxy/manifestUtils";
 import { assertSafeExternalUrl } from "../util/safeUrl";
 
@@ -99,20 +105,20 @@ function favSetCookieHeader(favs: Set<string>, isHttps: boolean): string {
   return attrs.join("; ");
 }
 
-function readEpgConfig(request: Request): { mode: "native" | "xmltv"; url: string } {
+function readEpgConfig(request: Request): { mode: "native" | "xmltv"; url: string; refreshMinutes: number } {
   const raw = parseCookies(request.headers.get("cookie")).jtv_epg_cfg;
-  if (!raw) return { mode: "native", url: DEFAULT_EPG_URL };
+  if (!raw) return { mode: "native", url: DEFAULT_EPG_URL, refreshMinutes: DEFAULT_XMLTV_REFRESH_MINUTES };
   try {
-    const parsed = JSON.parse(decodeURIComponent(raw)) as { mode?: unknown; url?: unknown };
+    const parsed = JSON.parse(decodeURIComponent(raw)) as { mode?: unknown; url?: unknown; refreshMinutes?: unknown };
     const mode = parsed.mode === "xmltv" ? "xmltv" : "native";
     const url = typeof parsed.url === "string" && parsed.url.trim() ? parsed.url.trim() : DEFAULT_EPG_URL;
-    return { mode, url };
+    return { mode, url, refreshMinutes: normalizeXmltvRefreshMinutes(parsed.refreshMinutes) };
   } catch {
-    return { mode: "native", url: DEFAULT_EPG_URL };
+    return { mode: "native", url: DEFAULT_EPG_URL, refreshMinutes: DEFAULT_XMLTV_REFRESH_MINUTES };
   }
 }
 
-function epgSetCookieHeader(cfg: { mode: "native" | "xmltv"; url: string }, isHttps: boolean): string {
+function epgSetCookieHeader(cfg: { mode: "native" | "xmltv"; url: string; refreshMinutes: number }, isHttps: boolean): string {
   const val = encodeURIComponent(JSON.stringify(cfg));
   const attrs = [`jtv_epg_cfg=${val}`, "Path=/", "Max-Age=31536000", "SameSite=Lax"];
   if (isHttps) attrs.push("Secure", "Partitioned");
@@ -161,14 +167,19 @@ async function refreshPagesXmltv(url: string): Promise<void> {
   return task;
 }
 
-async function ensurePagesXmltvFresh(url: string, backgroundIfCached = false): Promise<void> {
+async function ensurePagesXmltvFresh(
+  url: string,
+  backgroundIfCached = false,
+  maxAgeMs = XMLTV_REFRESH_INTERVAL_MS
+): Promise<void> {
   const cleanUrl = url.trim();
   if (!cleanUrl) return;
   const urlChanged = xmltvState.url !== cleanUrl;
-  const stale = Date.now() - xmltvState.lastSync >= XMLTV_REFRESH_INTERVAL_MS;
+  const stale = Date.now() - xmltvState.lastSync >= maxAgeMs;
   if (!urlChanged && xmltvState.lastSync > 0 && !stale) return;
   if (!urlChanged && backgroundIfCached && xmltvState.rawText) {
-    if (Date.now() - xmltvState.lastAttempt >= 5 * 60_000) {
+    const retryDelay = Math.min(5 * 60_000, Math.max(60_000, maxAgeMs));
+    if (Date.now() - xmltvState.lastAttempt >= retryDelay) {
       void refreshPagesXmltv(cleanUrl).catch(() => {});
     }
     return;
@@ -525,22 +536,28 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
   }
   if (pathname === "/api/admin/epg" && method === "GET") {
     const cfg = readEpgConfig(request);
-    if (cfg.mode === "xmltv" && cfg.url && xmltvState.url !== cfg.url) {
-      // Trigger auto-sync if the stored cookie points to a URL not yet cached in this worker.
+    const maxAgeMs = cfg.refreshMinutes * 60_000;
+    if (
+      cfg.mode === "xmltv" &&
+      cfg.url &&
+      (xmltvState.url !== cfg.url || xmltvState.lastSync === 0 || Date.now() - xmltvState.lastSync >= maxAgeMs)
+    ) {
       void refreshPagesXmltv(cfg.url).catch(() => {});
     }
     return json({
       mode: cfg.mode,
       url: cfg.url,
+      refreshMinutes: cfg.refreshMinutes,
       status: xmltvState.status,
       lastSync: xmltvState.url === cfg.url ? xmltvState.lastSync : 0,
       channels: xmltvState.url === cfg.url ? xmltvState.map.size : 0,
     });
   }
   if (pathname === "/api/admin/epg" && method === "POST") {
-    let body: { mode?: "native" | "xmltv"; url?: string } = {};
+    const existing = readEpgConfig(request);
+    let body: { mode?: "native" | "xmltv"; url?: string; refreshMinutes?: number } = {};
     try {
-      body = (await request.json()) as { mode?: "native" | "xmltv"; url?: string };
+      body = (await request.json()) as { mode?: "native" | "xmltv"; url?: string; refreshMinutes?: number };
     } catch {
       body = {};
     }
@@ -550,7 +567,14 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
     } catch (e) {
       return json({ error: (e as Error).message }, 400);
     }
-    const cfg = { mode: body.mode === "xmltv" ? ("xmltv" as const) : ("native" as const), url: cleanUrl };
+    const cfg = {
+      mode: body.mode === "xmltv" ? ("xmltv" as const) : ("native" as const),
+      url: cleanUrl,
+      refreshMinutes:
+        body.refreshMinutes !== undefined
+          ? normalizeXmltvRefreshMinutes(body.refreshMinutes)
+          : existing.refreshMinutes,
+    };
     if (cfg.mode === "xmltv") {
       try {
         await refreshPagesXmltv(cfg.url);
@@ -563,6 +587,7 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
         ok: true,
         mode: cfg.mode,
         url: cfg.url,
+        refreshMinutes: cfg.refreshMinutes,
         status: xmltvState.status,
         lastSync: xmltvState.lastSync,
         channels: xmltvState.map.size,
@@ -609,7 +634,7 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
     const cfg = readEpgConfig(request);
     if (cfg.mode === "xmltv" && cfg.url) {
       try {
-        await ensurePagesXmltvFresh(cfg.url, true);
+        await ensurePagesXmltvFresh(cfg.url, true, cfg.refreshMinutes * 60_000);
       } catch {
         /* fall back to cached XMLTV or native Jio EPG */
       }
@@ -624,7 +649,7 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
     const cfg = readEpgConfig(request);
     if (cfg.mode === "xmltv" && cfg.url) {
       try {
-        await ensurePagesXmltvFresh(cfg.url);
+        await ensurePagesXmltvFresh(cfg.url, false, cfg.refreshMinutes * 60_000);
         if (xmltvState.rawText) {
           return new Response(xmltvState.rawText, {
             status: 200,

@@ -38,7 +38,7 @@
     --accent-soft:    rgba(56, 139, 253, 0.15);
     --accent:         #3b82f6;
     --accent-strong:  #60a5fa;
-    --accent-foreground: #ffffff;
+    --accent-foreground: #0a0a0a;
 
     /* Status (semantic — never decorative) */
     --success: #3fb950;  --success-soft: rgba(63, 185, 80, 0.15);
@@ -59,6 +59,11 @@
     --foreground:        var(--gray-12);
     --muted-foreground:  var(--gray-11);
     --subtle-foreground: var(--gray-10);
+
+    /* Channel logo frame — fully transparent background, no white box or borders */
+    --logo-bg:     transparent;
+    --logo-border: transparent;
+    --logo-fg:     var(--foreground);
 
     /* Primary action — Geist signature: solid white on dark */
     --primary:            #fafafa;
@@ -87,7 +92,7 @@
     --gray-7:  #d4d4d4;
     --gray-8:  #bdbdbd;
     --gray-9:  #999999;
-    --gray-10: #7d7d7d;
+    --gray-10: #666666;
     --gray-11: #5c5c5c;
     --gray-12: #171717;
 
@@ -113,6 +118,11 @@
     --foreground:        var(--gray-12);
     --muted-foreground:  var(--gray-11);
     --subtle-foreground: var(--gray-10);
+
+    /* Channel logo frame — transparent background with zero white border and dark lettering */
+    --logo-bg:     transparent;
+    --logo-border: transparent;
+    --logo-fg:     #111111;
 
     --primary:            #171717;
     --primary-hover:      #2f2f2f;

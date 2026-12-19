@@ -244,19 +244,19 @@ function ChannelList({ list, active, onPick }: { list: Card[]; active?: Card; on
   const activeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { activeRef.current?.scrollIntoView({ block: "center" }); }, [active?.id]);
   return (
-    <div className="card !p-0 overflow-hidden">
+    <div className="watch-channel-panel overflow-hidden rounded-lg">
       <div className="max-h-[66vh] overflow-y-auto watch-channel-list">
         {list.map((c) => {
           const on = c === active;
           return (
             <button key={c.id} ref={on ? activeRef : undefined} onClick={() => onPick(c)}
-              style={on ? { background: "var(--accent-soft)" } : undefined}
+              data-active={on ? "true" : undefined}
               className="watch-channel-item min-w-0">
               <ChannelLogo src={c.logoUrl} name={c.name} className="watch-channel-logo h-9 w-14" />
               <div className="min-w-0 flex-1 w-full">
                 <div className="text-xs sm:text-sm font-medium line-clamp-2 sm:truncate">{c.name}</div>
                 {c.channelNumber > 0 && (
-                  <div className={`text-[10px] sm:text-[11px] tabular-nums mt-0.5 ${on ? "text-accent font-medium" : "text-subtle"}`}>
+                  <div className={`watch-channel-num text-[10px] sm:text-[11px] tabular-nums mt-0.5 ${on ? "font-semibold" : ""}`}>
                     Ch {c.channelNumber}
                   </div>
                 )}
@@ -352,6 +352,14 @@ function langName(code: string): string {
 
 /* ── embedded 16:9 player with custom controls ─────────────────────────── */
 interface QualityOpt { label: string; height: number | "auto"; }
+interface SubtitleOpt { id: number; label: string; }
+const FIXED_QUALITY_PRESETS: QualityOpt[] = [
+  { label: "Auto", height: "auto" },
+  { label: "1080p", height: 1080 },
+  { label: "720p", height: 720 },
+  { label: "480p", height: 480 },
+];
+const viewModes = ["contain", "cover", "fill"] as const;
 const zoomModes = ["fill", "cover", "contain"] as const;
 type ZoomMode = (typeof zoomModes)[number];
 const ZOOM_CLASS: Record<ZoomMode, string> = {
@@ -365,6 +373,9 @@ function readZoomMode(): ZoomMode {
     if (v && (zoomModes as readonly string[]).includes(v)) return v as ZoomMode;
   } catch {}
   return "contain";
+}
+function readBoolPref(key: string): boolean {
+  try { return localStorage.getItem(key) === "1"; } catch { return false; }
 }
 
 type LockableOrientation = ScreenOrientation & {
@@ -416,16 +427,29 @@ function PlayerBox({
   const [loading, setLoading] = useState(true);
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [autoMuted, setAutoMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [controls, setControls] = useState(true);
   const [menu, setMenu] = useState(false);
+  const menuRef = useRef(false);
+  menuRef.current = menu;
+  const controlsAtDownRef = useRef<boolean>(true);
   const [hudFlash, setHudFlash] = useState<string | null>(null);
   const [zoomMode, setZoomMode] = useState<ZoomMode>(readZoomMode);
+  const [lowLatency, setLowLatency] = useState<boolean>(() => readBoolPref("lowLatencyMode"));
+  const lowLatencyRef = useRef(lowLatency);
+  lowLatencyRef.current = lowLatency;
+  const [showStreamInfo, setShowStreamInfo] = useState<boolean>(() => readBoolPref("showStreamInfo"));
+  const [streamStats, setStreamStats] = useState<{ engine: string; width: number; height: number; bitrateKbps: number }>(
+    { engine: "—", width: 0, height: 0, bitrateKbps: 0 }
+  );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [currentBackupSources, setCurrentBackupSources] = useState<PlaybackSource[]>([]);
   const [currentBackupIndex, setCurrentBackupIndex] = useState(0);
   const [audioLangs, setAudioLangs] = useState<string[]>([]);
   const [curLang, setCurLang] = useState("");
+  const [subtitles, setSubtitles] = useState<SubtitleOpt[]>([]);
+  const [curSubtitle, setCurSubtitle] = useState<number>(-1);
   const [qualities, setQualities] = useState<QualityOpt[]>([]);
   const [curQuality, setCurQuality] = useState<number | "auto">("auto");
   const [duration, setDuration] = useState(0);   // >0 only for catch-up VOD (seekable)
@@ -452,6 +476,29 @@ function PlayerBox({
     engineRef.current = null;
   }, []);
 
+  const attemptAutoPlay = useCallback((video: HTMLVideoElement, token: number) => {
+    const p = video.play();
+    if (!p) return;
+    p.then(() => {
+      if (token !== playTokenRef.current) return;
+      setPaused(false);
+      if (!video.muted) setAutoMuted(false);
+    }).catch(() => {
+      if (token !== playTokenRef.current) return;
+      // Browsers frequently block unmuted autoplay on open: retry muted so playback starts immediately.
+      video.muted = true;
+      setMuted(true);
+      setAutoMuted(true);
+      video.play()
+        .then(() => {
+          if (token === playTokenRef.current) setPaused(false);
+        })
+        .catch(() => {
+          if (token === playTokenRef.current) setPaused(true);
+        });
+    });
+  }, []);
+
   const loadSource = useCallback(async (
     index: number,
     opts?: { sourcesList?: PlaybackSource[]; allowAutoFallback?: boolean; allowHdDrop?: boolean }
@@ -472,8 +519,11 @@ function PlayerBox({
     setLoading(true);
     setAudioLangs([]);
     setCurLang("");
+    setSubtitles([]);
+    setCurSubtitle(-1);
     setQualities([]);
     setCurQuality("auto");
+    setPaused(false);
     edgeGap.current = Infinity;
 
     const activeCid = src.channelId || cid;
@@ -505,7 +555,13 @@ function PlayerBox({
     // (NO_WEB_CRYPTO_API) on a http:// LAN address.
     if (!src.isMpd && !src.hasDrm) {
       if (Hls.isSupported()) {
-        const hls = new Hls({ enableWorker: true, enableSoftwareAES: true, lowLatencyMode: false });
+        const useLl = lowLatencyRef.current;
+        const hls = new Hls({
+          enableWorker: true,
+          enableSoftwareAES: true,
+          lowLatencyMode: useLl,
+          liveSyncDurationCount: useLl ? 1.5 : 3,
+        });
         engineRef.current = { kind: "hls", inst: hls };
         const syncTracks = () => {
           if (token !== playTokenRef.current) return;
@@ -522,6 +578,13 @@ function PlayerBox({
           setAudioLangs(alist);
           const cur = (hls.audioTracks ?? [])[hls.audioTrack];
           setCurLang(cur ? cur.lang || cur.name : "");
+          // Subtitle tracks from hls.js
+          const subs = (hls.subtitleTracks ?? []).map((t, idx) => ({
+            id: idx,
+            label: t.name || (t.lang ? langName(t.lang) : `Track ${idx + 1}`),
+          }));
+          setSubtitles(subs);
+          setCurSubtitle(typeof hls.subtitleTrack === "number" ? hls.subtitleTrack : -1);
         };
         hls.on(Hls.Events.ERROR, (_e, data) => {
           console.error("[hls.js]", data.type, data.details, data.reason ?? "", data.error ?? "", data);
@@ -543,9 +606,12 @@ function PlayerBox({
             const i = hls.levels.findIndex((l) => l.height === target);
             if (i >= 0) { hls.currentLevel = i; setCurQuality(target); }
           }
+          attemptAutoPlay(video, token);
         });
         hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncTracks);
         hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, syncTracks);
+        hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, syncTracks);
+        hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, syncTracks);
         hls.loadSource(proxied(src.manifestUrl));
         hls.attachMedia(video);
         return;
@@ -554,7 +620,11 @@ function PlayerBox({
       if (video.canPlayType("application/vnd.apple.mpegurl")) {
         engineRef.current = { kind: "native", inst: null };
         video.src = proxied(src.manifestUrl);
-        video.addEventListener("loadedmetadata", () => { if (token === playTokenRef.current) setLoading(false); }, { once: true });
+        video.addEventListener("loadedmetadata", () => {
+          if (token !== playTokenRef.current) return;
+          setLoading(false);
+          attemptAutoPlay(video, token);
+        }, { once: true });
         video.addEventListener("error", () => failOrFallback("Playback error — couldn’t load this stream."), { once: true });
         return;
       }
@@ -594,12 +664,23 @@ function PlayerBox({
         if (e?.detail?.severity !== shaka.util.Error.Severity.CRITICAL) return;
         failOrFallback(drmMessage(e?.detail), { preferHdDrop: true });
       });
+      if (lowLatencyRef.current) {
+        player.configure({ streaming: { lowLatencyMode: true } });
+      }
       await player.load(src.manifestUrl);
       if (token !== playTokenRef.current) return;
       setLoading(false);
+      attemptAutoPlay(video, token);
       try {
         setAudioLangs(player.getAudioLanguages());
         setCurLang(player.getVariantTracks().find((t: any) => t.active)?.language ?? "");
+        const textTracks: any[] = player.getTextTracks?.() ?? [];
+        setSubtitles(textTracks.map((t: any) => ({
+          id: Number(t.id),
+          label: t.label || (t.language ? langName(t.language) : `Track ${t.id}`),
+        })));
+        const activeText = textTracks.find((t: any) => t.active);
+        setCurSubtitle(activeText && player.isTextTrackVisible?.() ? Number(activeText.id) : -1);
         const heights = Array.from(new Set(player.getVariantTracks().map((t: any) => t.height).filter(Boolean))).sort((a: any, b: any) => b - a) as number[];
         setQualities([{ label: "Auto", height: "auto" }, ...heights.map((h) => ({ label: `${h}p`, height: h }))]);
         const target = prefTargetHeight(heights, readPrefQuality());
@@ -612,7 +693,7 @@ function PlayerBox({
     } catch (e: any) {
       failOrFallback(drmMessage(e) || e?.message || "Failed to start playback", { preferHdDrop: true });
     }
-  }, [cid, isCatchup, teardownEngine]);
+  }, [cid, isCatchup, teardownEngine, attemptAutoPlay]);
 
   useEffect(() => {
     let cancelled = false;
@@ -626,6 +707,8 @@ function PlayerBox({
     setLoading(true);
     setAudioLangs([]);
     setCurLang("");
+    setSubtitles([]);
+    setCurSubtitle(-1);
     setQualities([]);
     setCurQuality("auto");
     setDuration(0);
@@ -684,7 +767,11 @@ function PlayerBox({
   useEffect(() => {
     const v = videoRef.current; if (!v) return;
     const onPlay = () => setPaused(false), onPause = () => setPaused(true);
-    const onVol = () => { setMuted(v.muted); setVolume(v.volume); };
+    const onVol = () => {
+      setMuted(v.muted);
+      setVolume(v.volume);
+      if (!v.muted) setAutoMuted(false);
+    };
     // Only expose a finite duration for VOD (catch-up); live streams report Infinity.
     const onDur = () => setDuration(Number.isFinite(v.duration) ? v.duration : 0);
     const onTime = () => {
@@ -710,9 +797,50 @@ function PlayerBox({
   }, []);
 
   const nudge = useCallback(() => {
-    setControls(true); window.clearTimeout(hideTimer.current);
-    hideTimer.current = window.setTimeout(() => { setControls(false); setMenu(false); }, 3200);
+    setControls(true);
+    window.clearTimeout(hideTimer.current);
+    if (menuRef.current) return;
+    hideTimer.current = window.setTimeout(() => {
+      if (!menuRef.current) setControls(false);
+    }, 3200);
   }, []);
+  useEffect(() => {
+    if (menu) {
+      setControls(true);
+      window.clearTimeout(hideTimer.current);
+    } else {
+      nudge();
+    }
+  }, [menu, nudge]);
+  useEffect(() => {
+    if (!showStreamInfo) return;
+    const sample = () => {
+      const v = videoRef.current;
+      const eng = engineRef.current;
+      let bitrateKbps = 0;
+      let engine = "Native";
+      if (eng?.kind === "hls") {
+        engine = "HLS";
+        const lv = eng.inst.levels?.[eng.inst.currentLevel];
+        if (lv?.bitrate) bitrateKbps = Math.round(lv.bitrate / 1000);
+      } else if (eng?.kind === "shaka") {
+        engine = "DASH";
+        const active = eng.inst.getVariantTracks?.().find((t: any) => t.active);
+        if (active?.bandwidth) bitrateKbps = Math.round(active.bandwidth / 1000);
+      } else if (!eng) {
+        engine = "—";
+      }
+      setStreamStats({
+        engine,
+        width: v?.videoWidth || 0,
+        height: v?.videoHeight || 0,
+        bitrateKbps,
+      });
+    };
+    sample();
+    const id = window.setInterval(sample, 1000);
+    return () => window.clearInterval(id);
+  }, [showStreamInfo, currentBackupIndex, loading]);
   useEffect(() => () => {
     window.clearTimeout(hideTimer.current);
     window.clearTimeout(flashTimer.current);
@@ -763,7 +891,18 @@ function PlayerBox({
     pickZoom(next);
   };
 
-  const togglePlay = () => { const v = videoRef.current; if (!v) return; v.paused ? v.play() : v.pause(); nudge(); };
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      setPaused(false);
+      v.play().catch(() => setPaused(true));
+    } else {
+      v.pause();
+      setPaused(true);
+    }
+    nudge();
+  };
   const onVolInput = (val: number) => { const v = videoRef.current; if (!v) return; v.volume = val; v.muted = val === 0; };
   const toggleMute = () => { const v = videoRef.current; if (v) v.muted = !v.muted; nudge(); };
   const togglePiP = () => { const v = videoRef.current; if (!v) return; document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture?.().catch(() => {}); };
@@ -803,7 +942,17 @@ function PlayerBox({
     }
   };
   const keyActionsRef = useRef<Record<string, () => void>>({});
-  keyActionsRef.current = { " ": togglePlay, k: togglePlay, f: unifiedFullscreen, m: toggleMute, p: togglePiP, z: cycleZoom, arrowleft: () => seekBy(-10), arrowright: () => seekBy(10) };
+  keyActionsRef.current = {
+    " ": togglePlay,
+    k: togglePlay,
+    f: unifiedFullscreen,
+    m: toggleMute,
+    p: togglePiP,
+    z: cycleZoom,
+    escape: () => setMenu(false),
+    arrowleft: () => seekBy(-10),
+    arrowright: () => seekBy(10),
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Space on a focused button presses that button instead.
@@ -820,30 +969,140 @@ function PlayerBox({
     else if (eng.kind === "hls") { const i = (eng.inst.audioTracks ?? []).findIndex((t: any) => (t.lang || t.name) === l); if (i >= 0) eng.inst.audioTrack = i; }
     setCurLang(l);
   };
+  const pickSubtitle = (id: number) => {
+    const eng = engineRef.current; if (!eng) return;
+    if (eng.kind === "hls") {
+      eng.inst.subtitleTrack = id;
+    } else if (eng.kind === "shaka") {
+      if (id < 0) {
+        eng.inst.setTextTrackVisibility?.(false);
+      } else {
+        const track = (eng.inst.getTextTracks?.() ?? []).find((t: any) => Number(t.id) === id);
+        if (track) {
+          eng.inst.selectTextTrack?.(track);
+          eng.inst.setTextTrackVisibility?.(true);
+        }
+      }
+    }
+    setCurSubtitle(id);
+  };
   const pickQuality = (q: QualityOpt) => {
     const eng = engineRef.current; if (!eng) return;
-    if (eng.kind === "shaka") {
-      if (q.height === "auto") eng.inst.configure({ abr: { enabled: true } });
-      else { eng.inst.configure({ abr: { enabled: false } }); const t = eng.inst.getVariantTracks().find((v: any) => v.height === q.height); if (t) eng.inst.selectVariantTrack(t, true); }
-    } else if (eng.kind === "hls") {
-      if (q.height === "auto") eng.inst.currentLevel = -1;
-      else { const i = eng.inst.levels.findIndex((l: any) => l.height === q.height); if (i >= 0) eng.inst.currentLevel = i; }
+    if (q.height === "auto") {
+      if (eng.kind === "shaka") eng.inst.configure({ abr: { enabled: true } });
+      else if (eng.kind === "hls") eng.inst.currentLevel = -1;
+      setCurQuality("auto");
+      showFlash("Quality: Auto");
+      return;
     }
-    setCurQuality(q.height); setMenu(false);
+    const targetH = q.height;
+    if (eng.kind === "shaka") {
+      const tracks = (eng.inst.getVariantTracks?.() ?? []).filter((v: any) => v.height);
+      const exact = tracks.find((v: any) => v.height === targetH);
+      const fallback = tracks
+        .slice()
+        .sort((a: any, b: any) => Math.abs(a.height - targetH) - Math.abs(b.height - targetH))[0];
+      const chosen = exact ?? fallback;
+      if (chosen) {
+        eng.inst.configure({ abr: { enabled: false } });
+        eng.inst.selectVariantTrack(chosen, true);
+      }
+    } else if (eng.kind === "hls") {
+      const levels = eng.inst.levels ?? [];
+      let idx = levels.findIndex((l: any) => l.height === targetH);
+      if (idx < 0 && levels.length) {
+        let bestDiff = Infinity;
+        levels.forEach((l: any, i: number) => {
+          if (!l.height) return;
+          const diff = Math.abs(l.height - targetH);
+          if (diff < bestDiff) { bestDiff = diff; idx = i; }
+        });
+      }
+      if (idx >= 0) eng.inst.currentLevel = idx;
+    }
+    setCurQuality(targetH);
+    showFlash(`Quality: ${q.label}`);
+  };
+  const toggleLowLatency = () => {
+    const next = !lowLatency;
+    setLowLatency(next);
+    lowLatencyRef.current = next;
+    try { localStorage.setItem("lowLatencyMode", next ? "1" : "0"); } catch {}
+    showFlash(`Low latency: ${next ? "On" : "Off"}`);
+    const eng = engineRef.current;
+    if (eng?.kind === "shaka") {
+      eng.inst.configure({ streaming: { lowLatencyMode: next } });
+    } else if (eng?.kind === "hls" && backupSourcesRef.current[currentBackupIndex]) {
+      void loadSource(currentBackupIndex, { allowAutoFallback: false, allowHdDrop: false });
+    }
+  };
+  const toggleStreamInfo = () => {
+    const next = !showStreamInfo;
+    setShowStreamInfo(next);
+    try { localStorage.setItem("showStreamInfo", next ? "1" : "0"); } catch {}
+  };
+
+  const unmuteAutoPlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = false;
+    if (v.volume === 0) v.volume = 1;
+    setMuted(false);
+    setAutoMuted(false);
+    if (v.paused) v.play().catch(() => {});
+    nudge();
+  };
+
+  const handleVideoPointerDown = () => {
+    controlsAtDownRef.current = controls;
+  };
+
+  const handleVideoClick = () => {
+    if (menu) {
+      setMenu(false);
+      return;
+    }
+    if (autoMuted) {
+      unmuteAutoPlay();
+      return;
+    }
+    // Tapping or clicking the video screen only toggles controls visibility; never pause playback.
+    if (controlsAtDownRef.current) {
+      window.clearTimeout(hideTimer.current);
+      setControls(false);
+    } else {
+      nudge();
+    }
   };
 
   const activeSource = currentBackupSources[currentBackupIndex];
   const altSourceIndex = currentBackupSources.findIndex((_, i) => i !== currentBackupIndex);
 
   return (
-    <div ref={boxRef} data-zoom={zoomMode} className={`player-box relative bg-black overflow-hidden border border-border/60 shadow-lg ${isFullscreen ? "w-full h-full rounded-none border-0" : "w-full aspect-video rounded-xl"}`}
-      onMouseMove={nudge} onTouchStart={nudge} onMouseLeave={() => setControls(false)} style={{ cursor: controls ? "default" : "none" }}>
-      <video ref={videoRef} className={`absolute inset-0 h-full w-full ${ZOOM_CLASS[zoomMode]}`} autoPlay playsInline onClick={togglePlay} />
+    <div
+      ref={boxRef}
+      data-zoom={zoomMode}
+      className={`player-box relative bg-black overflow-hidden border border-border/60 shadow-lg ${isFullscreen ? "w-full h-full rounded-none border-0" : "w-full aspect-video rounded-xl"}`}
+      onMouseMove={(e) => { if (e.movementX !== 0 || e.movementY !== 0) nudge(); }}
+      onMouseLeave={() => { if (!menuRef.current) setControls(false); }}
+      style={{ cursor: controls ? "default" : "none" }}
+    >
+      <video
+        ref={videoRef}
+        className={`absolute inset-0 h-full w-full ${ZOOM_CLASS[zoomMode]}`}
+        autoPlay
+        playsInline
+        onPointerDown={handleVideoPointerDown}
+        onClick={handleVideoClick}
+      />
 
-      {/* New model top HUD bar: channel logo, name, Ch number, active source & zoom mode */}
-      <div className={`player-hud-top absolute inset-x-0 top-0 px-3 py-2.5 sm:px-4 sm:py-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex items-center justify-between gap-3 transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
+      {/* Top HUD bar: channel logo, name, Ch number & active source */}
+      <div
+        onTouchStart={nudge}
+        className={`player-hud-top absolute inset-x-0 top-0 px-3 py-2.5 sm:px-4 sm:py-3 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex items-center justify-between gap-3 transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+      >
         <div className="flex items-center gap-2.5 min-w-0">
-          {logoUrl && <ChannelLogo src={logoUrl} name={title} className="h-8 w-12 sm:h-9 sm:w-16" />}
+          {logoUrl && <ChannelLogo src={logoUrl} name={title} surface="hud" className="h-8 w-12 sm:h-9 sm:w-16" />}
           <div className="min-w-0">
             <div className="text-white text-sm sm:text-base font-semibold truncate leading-tight">{title}</div>
             <div className="flex items-center gap-2 text-[11px] text-white/75 tabular-nums">
@@ -858,6 +1117,24 @@ function PlayerBox({
           </span>
         </div>
       </div>
+
+      {autoMuted && !loading && !error && !badge && (
+        <button
+          type="button"
+          onClick={unmuteAutoPlay}
+          className="absolute top-3 right-3 z-10 px-3 py-1.5 rounded-md bg-black/80 border border-white/25 text-white text-xs font-medium hover:bg-black transition-colors"
+        >
+          Muted · Tap to unmute
+        </button>
+      )}
+
+      {showStreamInfo && (
+        <div className="pointer-events-none absolute top-14 left-3 z-10 px-2.5 py-2 rounded-md bg-black/80 border border-white/20 text-[11px] leading-snug text-white/90 font-mono tabular-nums space-y-0.5">
+          <div>Source: {activeSource?.name ?? "—"} ({streamStats.engine})</div>
+          <div>Video: {streamStats.width && streamStats.height ? `${streamStats.width}×${streamStats.height}` : "—"}{streamStats.bitrateKbps ? ` · ${(streamStats.bitrateKbps / 1000).toFixed(2)} Mbps` : ""}</div>
+          <div>View: {zoomMode} · Latency: {isCatchup ? "VOD" : `${Math.round(lag)}s`}{lowLatency ? " (LL)" : ""}</div>
+        </div>
+      )}
 
       {badge && <div className="absolute top-3 right-3 px-3 py-1 rounded-md bg-black/80 border border-white/20 text-white text-2xl font-semibold tabular-nums">{badge}<span className="animate-pulse">_</span></div>}
 
@@ -918,8 +1195,11 @@ function PlayerBox({
         )}
       </div>
 
-      {/* controls (bottom docked new model bar) */}
-      <div className={`player-hud-bottom absolute inset-x-0 bottom-0 flex flex-col gap-2 px-2.5 py-2.5 sm:px-4 sm:py-3 bg-gradient-to-t from-black/95 via-black/65 to-transparent transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}>
+      {/* controls: LIVE, prev, play/pause, next on the left; settings gear & fullscreen on the right */}
+      <div
+        onTouchStart={nudge}
+        className={`player-hud-bottom absolute inset-x-0 bottom-0 flex flex-col gap-2 px-2.5 py-2.5 sm:px-4 sm:py-3 bg-gradient-to-t from-black/95 via-black/65 to-transparent transition-opacity ${controls ? "opacity-100" : "opacity-0 pointer-events-none"}`}
+      >
         {/* Seek bar — catch-up only (live HLS reports a short DVR window we must NOT expose as a scrubber). */}
         {isCatchup && duration > 0 && (
           <div className="flex items-center gap-2 text-white text-[11px] tabular-nums">
@@ -930,162 +1210,269 @@ function PlayerBox({
             <span>{fmtDur(duration)}</span>
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-1 sm:gap-2">
-          <div className="flex items-center gap-0.5 sm:gap-1">
-            {prevChannel && (
+        <div className="flex items-center justify-between gap-2">
+          {/* Left: LIVE, previous, play/pause, next (+ mute/volume) */}
+          <div className="flex items-center gap-0.5 sm:gap-1 min-w-0">
+            {!isCatchup && (
               <button
                 type="button"
-                className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15"
-                onClick={prevChannel}
-                title="Previous channel (↑)"
-                aria-label="Previous channel"
+                onClick={goLiveEdge}
+                title="Back to live"
+                disabled={atLive || loading || Boolean(error)}
+                className={`mr-1 px-2 h-7 rounded-md text-[11px] font-semibold tracking-wide whitespace-nowrap transition-colors ${atLive ? "text-white bg-white/10 cursor-default" : "bg-white/20 text-white hover:bg-white/30"}`}
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></svg>
+                <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle ${atLive ? "bg-error" : "bg-white/60"}`} />
+                {atLive || loading || error ? "LIVE" : `−${Math.round(lag)}s`}
               </button>
             )}
+            <button
+              type="button"
+              disabled={!prevChannel}
+              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed"
+              onClick={prevChannel}
+              title="Previous channel (↑)"
+              aria-label="Previous channel"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" /></svg>
+            </button>
             <button
               type="button"
               className="text-white w-9 h-9 md:w-9 md:h-9 grid place-items-center rounded-md bg-white/15 hover:bg-white/25"
               onClick={togglePlay}
               title={paused ? "Play" : "Pause"}
               aria-label={paused ? "Play" : "Pause"}
+              aria-pressed={paused}
             >
-              {paused ? <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
-                      : <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>}
+              {paused ? (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+              ) : (
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5h4v14H6zM14 5h4v14h-4z" /></svg>
+              )}
             </button>
-            {nextChannel && (
-              <button
-                type="button"
-                className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15"
-                onClick={nextChannel}
-                title="Next channel (↓)"
-                aria-label="Next channel"
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
-              </button>
-            )}
             <button
               type="button"
-              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15"
+              disabled={!nextChannel}
+              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15 disabled:opacity-40 disabled:cursor-not-allowed"
+              onClick={nextChannel}
+              title="Next channel (↓)"
+              aria-label="Next channel"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
+            </button>
+            <button
+              type="button"
+              className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15 ml-0.5"
               onClick={toggleMute}
               title="Mute (M)"
               aria-label="Mute"
             >
-              {muted || volume === 0 ? <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3L19 9.5 17.5 8 15 10.5 12.5 8 11 9.5 13.5 12 11 14.5 12.5 16 15 13.5 17.5 16 19 14.5z" /></svg>
-                                   : <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13 3a4 4 0 0 0-2-3.5v7A4 4 0 0 0 16 12z" /></svg>}
+              {muted || volume === 0 ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3L19 9.5 17.5 8 15 10.5 12.5 8 11 9.5 13.5 12 11 14.5 12.5 16 15 13.5 17.5 16 19 14.5z" /></svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13 3a4 4 0 0 0-2-3.5v7A4 4 0 0 0 16 12z" /></svg>
+              )}
             </button>
-            <input type="range" min={0} max={1} step={0.05} value={muted ? 0 : volume} onChange={(e) => onVolInput(Number(e.target.value))} className="hidden md:block w-16 lg:w-20 accent-white" title="Volume" aria-label="Volume" />
-            {!isCatchup && !loading && !error && (
-              <button onClick={goLiveEdge} title="Back to live" disabled={atLive}
-                className={`ml-0.5 px-2 h-7 rounded-md text-[11px] font-semibold tracking-wide ${atLive ? "text-white cursor-default" : "bg-white/20 text-white hover:bg-white/30"}`}>
-                <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 align-middle ${atLive ? "bg-error" : "bg-white/60"}`} />
-                {atLive ? "LIVE" : `−${Math.round(lag)}s · Go live`}
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={muted ? 0 : volume}
+              onChange={(e) => onVolInput(Number(e.target.value))}
+              className="hidden md:block w-16 lg:w-20 accent-white"
+              title="Volume"
+              aria-label="Volume"
+            />
+          </div>
+
+          {/* Right: Settings gear icon & Fullscreen (plus PiP on larger screens) */}
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+            {document.pictureInPictureEnabled && (
+              <button
+                type="button"
+                className="hidden sm:grid text-white w-9 h-9 md:w-8 md:h-8 place-items-center rounded-md hover:bg-white/15"
+                onClick={togglePiP}
+                title="Picture-in-picture (P)"
+                aria-label="Picture in picture"
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2" /><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" /></svg>
               </button>
             )}
-          </div>
-          <div className="ml-auto flex flex-wrap items-center gap-1 sm:gap-1.5">
-            {currentBackupSources.length > 0 && (
-              <select
-                id="sourceMenu"
-                aria-label="Stream source"
-                title="Stream source"
-                value={currentBackupIndex}
-                onChange={(e) => {
-                  const idx = Number(e.target.value);
-                  if (!Number.isNaN(idx)) {
-                    const target = currentBackupSources[idx];
-                    if (target) showFlash(`Source: ${target.name}`);
-                    void loadSource(idx, { allowAutoFallback: false, allowHdDrop: false });
-                  }
-                  nudge();
-                }}
-                className="h-7 rounded-md bg-black/70 border border-white/25 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/85"
-              >
-                {currentBackupSources.map((source, i) => (
-                  <option key={`${source.channelId}-${i}`} value={i} className="bg-surface text-fg">
-                    {source.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            {qualities.length > 0 && (
-              <select
-                id="qualityMenu"
-                aria-label="Quality"
-                title="Quality"
-                value={curQuality === "auto" ? "auto" : String(curQuality)}
-                onChange={(e) => {
-                  const val = e.target.value === "auto" ? "auto" : Number(e.target.value);
-                  const found = qualities.find((q) => q.height === val);
-                  if (found) pickQuality(found);
-                  nudge();
-                }}
-                className="h-7 rounded-md bg-black/70 border border-white/25 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/85"
-              >
-                {qualities.map((q) => (
-                  <option key={String(q.height)} value={String(q.height)} className="bg-surface text-fg">
-                    {q.label}
-                  </option>
-                ))}
-              </select>
-            )}
-            {audioLangs.length > 0 && (
-              <select
-                id="audioMenu"
-                aria-label="Audio track"
-                title="Audio language"
-                value={curLang}
-                onChange={(e) => {
-                  pickLang(e.target.value);
-                  nudge();
-                }}
-                className="h-7 rounded-md bg-black/70 border border-white/25 text-white text-[11px] px-1.5 outline-none cursor-pointer hover:bg-black/85"
-              >
-                {audioLangs.map((l) => (
-                  <option key={l} value={l} className="bg-surface text-fg">
-                    {langName(l)}
-                  </option>
-                ))}
-              </select>
-            )}
-            <button
-              type="button"
-              className="text-white/95 hover:text-white px-2 h-7 rounded-md bg-white/15 border border-white/15 hover:bg-white/25 text-[11px] font-medium whitespace-nowrap transition-colors"
-              onClick={cycleZoom}
-              title={`Change View · ${zoomMode} (Z)`}
-            >
-              Change View <span className="opacity-75 capitalize">({zoomMode})</span>
-            </button>
             <div className="relative">
               <button
                 type="button"
-                className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15"
+                className={`text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md transition-colors ${menu ? "bg-white/25" : "hover:bg-white/15"}`}
                 onClick={() => setMenu((m) => !m)}
-                title="Settings (Audio, quality & zoom)"
+                title="Settings (Quality, view, source, audio & toggles)"
                 aria-label="Settings"
+                aria-expanded={menu}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1A2 2 0 1 1 6.9 4l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1A2 2 0 1 1 20.9 6l-.1.1a1.7 1.7 0 0 0-.3 1.9V8a1.7 1.7 0 0 0 1.5 1H22a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
               </button>
               {menu && (
-                <div className="absolute bottom-10 right-0 w-48 card !p-2 bg-surface shadow-lg z-20">
-                  {audioLangs.length > 1 && (<div className="mb-2"><div className="text-subtle text-xs px-2 py-1">Audio</div>
-                    {audioLangs.map((l) => <button key={l} onClick={() => pickLang(l)} className={`block w-full text-left px-2 py-1.5 rounded-md text-sm ${curLang === l ? "text-accent" : "hover:bg-surface-hover"}`}>{langName(l)}</button>)}</div>)}
-                  {qualities.length > 1 && (<div className="mb-2"><div className="text-subtle text-xs px-2 py-1">Quality</div>
-                    {qualities.map((q) => <button key={String(q.height)} onClick={() => pickQuality(q)} className={`block w-full text-left px-2 py-1.5 rounded-md text-sm ${curQuality === q.height ? "text-accent" : "hover:bg-surface-hover"}`}>{q.label}</button>)}</div>)}
-                  <div>
-                    <div className="text-subtle text-xs px-2 py-1">Zoom</div>
-                    {zoomModes.map((z) => (
-                      <button key={z} onClick={() => { pickZoom(z); setMenu(false); }} className={`block w-full text-left px-2 py-1.5 rounded-md text-sm capitalize ${zoomMode === z ? "text-accent" : "hover:bg-surface-hover"}`}>{z}</button>
-                    ))}
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
+                  <div
+                    role="dialog"
+                    aria-label="Player settings"
+                    className="absolute bottom-11 right-0 z-20 w-72 max-w-[calc(100vw-2rem)] max-h-[min(70vh,420px)] overflow-y-auto rounded-lg border border-white/15 bg-black/90 backdrop-blur-md text-white shadow-xl p-3 space-y-3"
+                  >
+                    {/* Quality */}
+                    <div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Quality</div>
+                      <div className="grid grid-cols-4 gap-1">
+                        {FIXED_QUALITY_PRESETS.map((q) => {
+                          const active = curQuality === q.height;
+                          return (
+                            <button
+                              key={q.label}
+                              type="button"
+                              onClick={() => pickQuality(q)}
+                              className={`px-1.5 py-1.5 rounded text-xs font-medium transition-colors ${active ? "bg-accent text-accent-fg" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+                            >
+                              {q.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {qualities.length > 1 && (
+                        <div className="text-[10px] text-white/50 mt-1">
+                          Stream ladders: {qualities.filter((q) => q.height !== "auto").map((q) => q.label).join(", ")}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* View */}
+                    <div className="border-t border-white/10 pt-2.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">View</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {viewModes.map((mode) => {
+                          const active = zoomMode === mode;
+                          return (
+                            <button
+                              key={mode}
+                              type="button"
+                              onClick={() => pickZoom(mode)}
+                              className={`px-2 py-1.5 rounded text-xs font-medium capitalize transition-colors ${active ? "bg-accent text-accent-fg" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+                            >
+                              {mode}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Source */}
+                    <div className="border-t border-white/10 pt-2.5">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Source</div>
+                      {currentBackupSources.length > 0 ? (
+                        <div className="flex flex-col gap-1">
+                          {currentBackupSources.map((source, i) => {
+                            const active = i === currentBackupIndex;
+                            const roleLabel = i === 0 ? "Primary" : `Backup ${i}`;
+                            return (
+                              <button
+                                key={`${source.channelId}-${i}`}
+                                type="button"
+                                onClick={() => {
+                                  showFlash(`Source: ${source.name}`);
+                                  void loadSource(i, { allowAutoFallback: false, allowHdDrop: false });
+                                }}
+                                className={`flex items-center justify-between gap-2 w-full px-2.5 py-1.5 rounded text-xs transition-colors ${active ? "bg-accent text-accent-fg font-semibold" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+                              >
+                                <span className="truncate">{source.name}</span>
+                                <span className={`text-[10px] shrink-0 ${active ? "opacity-85" : "text-white/55"}`}>{roleLabel}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="text-xs text-white/55">Loading stream source…</div>
+                      )}
+                    </div>
+
+                    {/* Audio & Subtitles */}
+                    <div className="border-t border-white/10 pt-2.5 space-y-2">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Audio</div>
+                        {audioLangs.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {audioLangs.map((l) => {
+                              const active = curLang === l;
+                              return (
+                                <button
+                                  key={l}
+                                  type="button"
+                                  onClick={() => pickLang(l)}
+                                  className={`px-2 py-1 rounded text-xs transition-colors ${active ? "bg-accent text-accent-fg font-medium" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+                                >
+                                  {langName(l)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <div className="text-xs text-white/55">Default</div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-white/60 mb-1.5">Subtitles</div>
+                        <div className="flex flex-wrap gap-1">
+                          <button
+                            type="button"
+                            onClick={() => pickSubtitle(-1)}
+                            className={`px-2 py-1 rounded text-xs transition-colors ${curSubtitle < 0 ? "bg-accent text-accent-fg font-medium" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+                          >
+                            Off
+                          </button>
+                          {subtitles.map((s) => {
+                            const active = curSubtitle === s.id;
+                            return (
+                              <button
+                                key={s.id}
+                                type="button"
+                                onClick={() => pickSubtitle(s.id)}
+                                className={`px-2 py-1 rounded text-xs transition-colors ${active ? "bg-accent text-accent-fg font-medium" : "bg-white/10 text-white/90 hover:bg-white/20"}`}
+                              >
+                                {s.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Toggles */}
+                    <div className="border-t border-white/10 pt-2.5 space-y-1.5">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={lowLatency}
+                        onClick={toggleLowLatency}
+                        className="flex items-center justify-between w-full px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 text-xs transition-colors"
+                      >
+                        <span>Low latency mode</span>
+                        <span className={`w-8 h-4 rounded-full p-0.5 flex items-center transition-colors ${lowLatency ? "bg-accent justify-end" : "bg-white/25 justify-start"}`}>
+                          <span className="w-3 h-3 rounded-full bg-white shadow" />
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={showStreamInfo}
+                        onClick={toggleStreamInfo}
+                        className="flex items-center justify-between w-full px-2 py-1.5 rounded bg-white/5 hover:bg-white/10 text-xs transition-colors"
+                      >
+                        <span>Stream info</span>
+                        <span className={`w-8 h-4 rounded-full p-0.5 flex items-center transition-colors ${showStreamInfo ? "bg-accent justify-end" : "bg-white/25 justify-start"}`}>
+                          <span className="w-3 h-3 rounded-full bg-white shadow" />
+                        </span>
+                      </button>
+                    </div>
                   </div>
-                </div>
+                </>
               )}
             </div>
-            {document.pictureInPictureEnabled && (
-              <button type="button" className="text-white w-9 h-9 md:w-8 md:h-8 grid place-items-center rounded-md hover:bg-white/15" onClick={togglePiP} title="Picture-in-picture (P)" aria-label="Picture in picture">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="4" width="20" height="16" rx="2" /><rect x="12" y="11" width="8" height="6" rx="1" fill="currentColor" /></svg>
-              </button>
-            )}
             <button
               id="fullscreenBtn"
               type="button"

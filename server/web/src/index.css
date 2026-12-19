@@ -81,7 +81,7 @@
   .input:hover { border-color: var(--border-strong); }
   .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); }
+  .card { background: var(--surface); color: var(--foreground); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: var(--space-6); }
   /* Interactive card (clickable channel tiles / guide rows) — was referenced in markup but never
      defined, so tiles had no hover feedback. Subtle lift + border/surface shift on hover. */
   .card-hover { transition: border-color var(--duration-1) var(--ease-out), background var(--duration-1) var(--ease-out), box-shadow var(--duration-1) var(--ease-out); }
@@ -118,6 +118,31 @@
 
   .progress { height: 4px; background: var(--surface-2); border-radius: var(--radius-full); overflow: hidden; }
   .progress > .bar { height: 100%; background: var(--accent); border-radius: inherit; transition: width var(--duration-3) var(--ease-out); }
+
+  /* Sharp, unrounded full-view channel logo frame — zero borders, original colors, HD edges */
+  .channel-logo-frame {
+    background: var(--logo-bg);
+    border: 0;
+    color: var(--logo-fg);
+    border-radius: 0;
+  }
+  .channel-logo-frame img,
+  .channel-logo-frame-hud img {
+    image-rendering: -webkit-optimize-contrast;
+    image-rendering: auto;
+  }
+  /* In Light Mode only, apply crisp dark border drop-shadow to all PNG channel logos (including non-CORS online CDNs) */
+  :root[data-theme="light"] .channel-logo-frame img,
+  :root[data-theme="light"] .channel-logo img.logo-light {
+    mix-blend-mode: normal;
+    filter: drop-shadow(0 0 1.5px rgba(20, 22, 30, 0.95)) drop-shadow(0 0 1px rgba(20, 22, 30, 0.9));
+  }
+  .channel-logo-frame-hud {
+    background: transparent;
+    border: 0;
+    color: #ffffff;
+    border-radius: 0;
+  }
 
   /* Responsive Channel Grid: auto-adapts across Mobile, Tablet, Desktop, and Smart TV.
      In Phone Portrait mode ONLY (< 640px and portrait), enforces a strict 3-column channel grid. */
@@ -168,10 +193,25 @@
     }
   }
 
-  /* Player side / bottom channel selector: 3-column grid in phone portrait only, clean column list on wider screens */
+  /* Player side / bottom channel selector: #082840 navy column (3-column grid in phone portrait only) */
+  .watch-channel-panel {
+    background: #082840;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f1f5f9;
+  }
+  .watch-channel-panel .channel-logo-frame {
+    color: #f1f5f9;
+  }
+  /* Keep logos true-to-color on the dark #082840 column even when Light Mode is active */
+  :root[data-theme="light"] .watch-channel-panel .channel-logo-frame img,
+  :root[data-theme="light"] .watch-channel-panel .channel-logo img.logo-light {
+    mix-blend-mode: normal;
+    filter: none;
+  }
   .watch-channel-list {
     display: flex;
     flex-direction: column;
+    background: #082840;
   }
   .watch-channel-item {
     width: 100%;
@@ -180,10 +220,19 @@
     display: flex;
     align-items: center;
     gap: 0.75rem;
-    border-bottom: 1px solid var(--border);
+    background: #082840;
+    color: #f1f5f9;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    transition: background var(--duration-1) var(--ease-out);
   }
   .watch-channel-item:last-child { border-bottom: 0; }
-  .watch-channel-item:hover { background: var(--surface-hover); }
+  .watch-channel-item:hover { background: #0d3656; }
+  .watch-channel-item[data-active="true"] {
+    background: #12456d;
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .watch-channel-num { color: #a9c3da; }
+  .watch-channel-item[data-active="true"] .watch-channel-num { color: #ffffff; }
 
   @media (max-width: 639px) and (orientation: portrait) {
     .watch-channel-list {
@@ -191,6 +240,7 @@
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 0.5rem;
       padding: 0.5rem;
+      background: #082840;
     }
     .watch-channel-item {
       flex-direction: column;
@@ -198,15 +248,21 @@
       text-align: center;
       gap: 0.35rem;
       padding: 0.6rem 0.35rem;
-      border: 1px solid var(--border);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: var(--radius-md);
-      background: var(--surface-2);
+      background: #082840;
+    }
+    .watch-channel-item:hover { background: #0d3656; }
+    .watch-channel-item[data-active="true"] {
+      background: #12456d;
+      border-color: var(--accent);
+      box-shadow: none;
     }
     .watch-channel-logo {
       width: 100% !important;
       height: 2.75rem !important;
     }
-    .watch-channel-item:last-child { border-bottom: 1px solid var(--border); }
+    .watch-channel-item:last-child { border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
   }
 
   /* Embedded player box: auto-fits landscape phones cleanly; fills viewport in fullscreen without overriding zoomMode. */

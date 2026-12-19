@@ -109,8 +109,9 @@ export const api = {
   deleteReport: (id: string) => req(`/api/admin/reports/${encodeURIComponent(id)}`, { method: "DELETE" }),
   https: () => req<{ httpsPort: number; hasCert: boolean }>("/api/admin/https"),
   regenerateHttps: () => req<{ ok: boolean; note: string }>("/api/admin/https/regenerate", { method: "POST", body: "{}" }),
-  epgConfig: () => req<{ mode: "native" | "xmltv"; url: string; status: string; lastSync: number; channels: number }>("/api/admin/epg"),
-  setEpgConfig: (mode: "native" | "xmltv", url: string) => req("/api/admin/epg", { method: "POST", body: JSON.stringify({ mode, url }) }),
+  epgConfig: () => req<{ mode: "native" | "xmltv"; url: string; refreshMinutes: number; status: string; lastSync: number; channels: number }>("/api/admin/epg"),
+  setEpgConfig: (mode: "native" | "xmltv", url: string, refreshMinutes?: number) =>
+    req("/api/admin/epg", { method: "POST", body: JSON.stringify({ mode, url, ...(refreshMinutes !== undefined ? { refreshMinutes } : {}) }) }),
   refreshEpg: () => req<{ ok: boolean; status: string; channels: number }>("/api/admin/epg/refresh", { method: "POST", body: "{}" }),
   adminStatus: () => req<{ loggedIn: boolean; mobile: string; updatedAt: number; crmid: string; userId: string; uniqueId: string; deviceId: string; hasRefreshToken: boolean }>("/api/admin/status"),
   login: (password: string) => req("/api/admin/login", { method: "POST", body: JSON.stringify({ password }) }),

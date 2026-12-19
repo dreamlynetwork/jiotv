@@ -110,7 +110,7 @@ export function LanguageMenu({ available, langs, onToggle, onClear }: {
             <div className="grid grid-cols-2 gap-x-1">
               {items.map((l) => (
                 <button key={l} onClick={() => onToggle(l)} className="flex items-center gap-2 min-w-0 text-left px-2 py-1.5 rounded-md text-sm hover:bg-surface-hover">
-                  <span className={`w-4 h-4 shrink-0 rounded grid place-items-center border ${langs.has(l) ? "bg-accent border-accent" : "border-border-strong"}`}>{langs.has(l) && <IconCheck size={12} className="text-white" />}</span>
+                  <span className={`w-4 h-4 shrink-0 rounded grid place-items-center border ${langs.has(l) ? "bg-accent border-accent" : "border-border-strong"}`}>{langs.has(l) && <IconCheck size={12} className="text-accent-fg" />}</span>
                   <span className="truncate">{l}</span>
                 </button>
               ))}

@@ -9,14 +9,21 @@
     <meta name="description" content="JTV companion server — credential broker, streaming proxy, and web player" />
     <meta property="og:title" content="JTV Server" />
     <meta property="og:description" content="JTV companion server — credential broker, streaming proxy, and web player" />
+    <meta name="theme-color" content="#121212" />
     <script>
       // Apply the saved/system theme before paint to avoid a flash.
       (function () {
         try {
-          var t = localStorage.getItem("theme");
-          if (!t) t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+          var saved = localStorage.getItem("theme");
+          var t = saved === "light" || saved === "dark"
+            ? saved
+            : (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
           document.documentElement.setAttribute("data-theme", t);
-          document.documentElement.setAttribute("data-accent", localStorage.getItem("accent") || "amber");
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", t === "light" ? "#ffffff" : "#121212");
+          var allowedAccents = ["amber", "purple", "blue", "green", "rose", "teal"];
+          var a = localStorage.getItem("accent");
+          document.documentElement.setAttribute("data-accent", a && allowedAccents.indexOf(a) >= 0 ? a : "amber");
         } catch (e) {}
       })();
     </script>
