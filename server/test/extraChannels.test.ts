@@ -76,6 +76,68 @@ test("extra channels initialization and lookup", async () => {
   for (const ch of channels.filter((c) => c.language === "Malayalam" || c.language === "Telugu" || c.language === "Tamil")) {
     assert.ok(ch.logoUrl.startsWith("https://"), `${ch.name} should have an HTTPS logoUrl`);
   }
+
+  // Verify corrected Malayalam & Colors Tamil HD JioTV channelIds
+  const expectedIds: Record<string, string> = {
+    "731": "Kairali We",
+    "844": "Mazhavil Manorama HD",
+    "429": "Colors Tamil HD",
+    "459": "Asianet Movies",
+    "786": "Kappa TV",
+    "634": "Flowers TV",
+    "465": "Jaihind TV",
+    "648": "Mazhavil Manorama",
+    "662": "Manorama News",
+    "780": "Mathrubhumi News",
+    "180": "Asianet News",
+    "710": "Kairali TV",
+    "725": "Kairali News",
+    "1250": "24 News",
+    "965": "News18 Kerala",
+    "910": "Media One",
+    "1408": "Reporter TV",
+    "810": "Janam TV",
+    "3184": "News Malayalam 24x7",
+    "1666": "Safari TV",
+    "1429": "Kite Victers",
+    "739": "Raj Musix Malayalam",
+    "650": "Raj News Malayalam",
+    "2004": "Shekinah TV",
+    "606": "Shalom TV",
+    "1643": "Harvest TV",
+    "563": "Kaumudy TV",
+    "3567": "Big TV 24x7",
+  };
+  for (const [id, name] of Object.entries(expectedIds)) {
+    const ch = getExtraChannelSync(id);
+    assert.ok(ch, `Expected channel id ${id} (${name}) to exist`);
+    assert.equal(ch.name, name);
+  }
+});
+
+test("parseM3u maps Globeon Television and channel aliases to exact JioTV channelIds", async () => {
+  const { parseM3u } = await import("../src/jio/extraCatalog");
+  const sample = `#EXTM3U
+#EXTINF:-1 tvg-name="Globeon Television" group-title="Entertainment" tvg-language="Malayalam",Globeon Television
+https://example.com/globeon.m3u8
+#EXTINF:-1 tvg-name="Kairali WE TV" group-title="Movies" tvg-language="Malayalam",Kairali WE TV
+https://example.com/kairaliwe.m3u8
+#EXTINF:-1 tvg-name="Twenty Four News" group-title="News" tvg-language="Malayalam",Twenty Four News
+https://example.com/24news.m3u8
+#EXTINF:-1 tvg-name="Media One TV" group-title="News" tvg-language="Malayalam",Media One TV
+https://example.com/mediaone.m3u8
+#EXTINF:-1 tvg-name="Raj Music Malayalam" group-title="Music" tvg-language="Malayalam",Raj Music Malayalam
+https://example.com/rajmusic.m3u8
+#EXTINF:-1 tvg-name="Shalom" group-title="Religious" tvg-language="Malayalam",Shalom
+https://example.com/shalom.m3u8`;
+  const parsed = parseM3u(sample);
+  const byName = new Map(parsed.map((c) => [c.name, c.channelNumber]));
+  assert.equal(byName.get("Globeon Television"), 3565);
+  assert.equal(byName.get("Kairali WE TV"), 731);
+  assert.equal(byName.get("Twenty Four News"), 1250);
+  assert.equal(byName.get("Media One TV"), 910);
+  assert.equal(byName.get("Raj Music Malayalam"), 739);
+  assert.equal(byName.get("Shalom"), 606);
 });
 
 test("isTokenExpired logic", () => {

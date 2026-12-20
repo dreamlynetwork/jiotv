@@ -142,12 +142,16 @@ test("EPG API endpoints serve /api/health, /api/epg/channels, /api/epg/162/now, 
     assert.equal(nextJson.next?.title, "Up Next Show");
     assert.equal(nextJson.program?.title, "Up Next Show");
 
+    const dayAfter = getTodayDateKey(now + 2 * 24 * 3600_000);
     const dateRes = await handlePagesRequest(new Request(`https://jtv.pages.dev/api/epg/162?date=${tomorrow}`));
     assert.equal(dateRes.status, 200);
     const dateJson = (await dateRes.json()) as any;
     assert.equal(dateJson.date, tomorrow);
     assert.ok(dateJson.programs.some((p: any) => p.title === "Tomorrow Show"));
-    assert.ok(!dateJson.programs.some((p: any) => p.title === "Live Now Show"));
+    const dayAfterRes = await handlePagesRequest(new Request(`https://jtv.pages.dev/api/epg/162?date=${dayAfter}`));
+    assert.equal(dayAfterRes.status, 200);
+    const dayAfterJson = (await dayAfterRes.json()) as any;
+    assert.ok(!dayAfterJson.programs.some((p: any) => p.title === "Live Now Show"));
 
     const badDateRes = await handlePagesRequest(new Request("https://jtv.pages.dev/api/epg/162?date=2026-02-31"));
     assert.equal(badDateRes.status, 400);

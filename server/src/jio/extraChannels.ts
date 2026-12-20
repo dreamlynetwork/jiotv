@@ -18,8 +18,8 @@ import {
 
 export { clearKeyToShakaDrm, isTokenExpired, tokenFits, type ExtraChannel };
 
-// v6: expands Tamil catalog to all verified live Tamil channels with logos.
-const CACHE_FILE_NAME = "extra_channels_cache_v6.json";
+// v7: corrects Malayalam & Colors Tamil HD channelIds to JioTV IDs and adds Globeon Television (3565).
+const CACHE_FILE_NAME = "extra_channels_cache_v7.json";
 const COOKIE_CACHE_FILE_NAME = "extra_cookies_cache.json";
 
 // In-memory channel cache

@@ -61,8 +61,8 @@ export const ZEE_M3U_URL = "https://raw.githubusercontent.com/rathee-ashish/zee-
 export const SONY_M3U_URL = "https://vk-playlist.pages.dev/sony.m3u";
 export const LIVE_COOKIE_URL = "https://allinonereborn2.online/jtv-fetch/jstarcookie/cookie.json";
 
-// v6: expands Tamil catalog to all verified live Tamil channels with logos.
-const CACHE_FILE_NAME = "extra_channels_cache_v6.json";
+// v7: corrects Malayalam & Colors Tamil HD channelIds to JioTV IDs and adds Globeon Television (3565).
+const CACHE_FILE_NAME = "extra_channels_cache_v7.json";
 const COOKIE_CACHE_FILE_NAME = "extra_cookies_cache.json";
 
 const CHANNEL_METADATA: Record<string, ChannelMeta> = {
@@ -74,35 +74,40 @@ const CHANNEL_METADATA: Record<string, ChannelMeta> = {
   ddmalayalam: { channelId: 699, cleanName: "DD Malayalam", group: "Entertainment", language: "Malayalam", stbNumber: 945, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/DD_Malayalam.png" },
   kairalinews: { channelId: 725, cleanName: "Kairali News", group: "News", language: "Malayalam", stbNumber: 946, logoUrl: "https://dtil.tmsimg.com/assets/s143246_ld_h15_aa.png?lock=720x540" },
   jeevantv: { channelId: 842, cleanName: "Jeevan TV", group: "Entertainment", language: "Malayalam", stbNumber: 947, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Jeevan_TV.png" },
-  kappatv: { channelId: 8001, cleanName: "Kappa TV", group: "Music", language: "Malayalam", stbNumber: 948, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Kappa_TV.png" },
-  flowerstv: { channelId: 8002, cleanName: "Flowers TV", group: "Entertainment", language: "Malayalam", stbNumber: 949, logoUrl: "https://dtil.tmsimg.com/assets/s143065_ld_h15_aa.png?lock=720x540" },
-  jaihindtv: { channelId: 8003, cleanName: "Jaihind TV", group: "Entertainment", language: "Malayalam", stbNumber: 950, logoUrl: "https://dtil.tmsimg.com/assets/s143217_ld_h15_aa.png?lock=720x540" },
+  kappatv: { channelId: 786, cleanName: "Kappa TV", group: "Music", language: "Malayalam", stbNumber: 948, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Kappa_TV.png" },
+  flowerstv: { channelId: 634, cleanName: "Flowers TV", group: "Entertainment", language: "Malayalam", stbNumber: 949, logoUrl: "https://dtil.tmsimg.com/assets/s143065_ld_h15_aa.png?lock=720x540" },
+  jaihindtv: { channelId: 465, cleanName: "Jaihind TV", group: "Entertainment", language: "Malayalam", stbNumber: 950, logoUrl: "https://dtil.tmsimg.com/assets/s143217_ld_h15_aa.png?lock=720x540" },
   darshanatv: { channelId: 8004, cleanName: "Darshana TV", group: "Entertainment", language: "Malayalam", stbNumber: 951, logoUrl: "https://dtil.tmsimg.com/assets/s142774_ld_h15_aa.png?lock=720x540" },
   goodnesstv: { channelId: 8005, cleanName: "Goodness TV", group: "Religious", language: "Malayalam", stbNumber: 952, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Goodness_TV.png" },
-  mazhavilmanoramahd: { channelId: 8006, cleanName: "Mazhavil Manorama HD", group: "Entertainment", language: "Malayalam", stbNumber: 953, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Mazhavil_Manorama_HD.png" },
-  mazhavilmanorama: { channelId: 8007, cleanName: "Mazhavil Manorama", group: "Entertainment", language: "Malayalam", stbNumber: 954, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Mazhavil_Manorama.png" },
-  manoramanews: { channelId: 8008, cleanName: "Manorama News", group: "News", language: "Malayalam", stbNumber: 955, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Manorama_News.png" },
-  mathrubhuminews: { channelId: 8009, cleanName: "Mathrubhumi News", group: "News", language: "Malayalam", stbNumber: 956, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Mathrubhumi_News.png" },
-  asianetnews: { channelId: 8010, cleanName: "Asianet News", group: "News", language: "Malayalam", stbNumber: 957, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Asianet_News.png" },
-  "24news": { channelId: 8021, cleanName: "24 News", group: "News", language: "Malayalam", stbNumber: 958, logoUrl: "https://sund-images.sunnxt.com/202222/300x300_24News_202222_d63feca0-79ae-47ea-b75a-66c17d456f4c.png" },
-  news18kerala: { channelId: 8022, cleanName: "News18 Kerala", group: "News", language: "Malayalam", stbNumber: 959, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_NEWS18_KERALA/images/LOGO_HD/image.png" },
-  mediaone: { channelId: 8023, cleanName: "Media One", group: "News", language: "Malayalam", stbNumber: 960, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_MEDIA_ONE/images/LOGO_HD/image.png" },
-  reportertv: { channelId: 8024, cleanName: "Reporter TV", group: "News", language: "Malayalam", stbNumber: 975, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Reporter_TV.png" },
-  janamtv: { channelId: 8025, cleanName: "Janam TV", group: "News", language: "Malayalam", stbNumber: 976, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Janam_TV.png" },
-  newsmalayalam24x7: { channelId: 8026, cleanName: "News Malayalam 24x7", group: "News", language: "Malayalam", stbNumber: 977, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_NEWS_MALAYALAM_24X7/images/LOGO_HD/image.png" },
-  kairalitv: { channelId: 8027, cleanName: "Kairali TV", group: "Entertainment", language: "Malayalam", stbNumber: 978, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Kairali_TV.png" },
-  kairaliwe: { channelId: 8028, cleanName: "Kairali We", group: "Movies", language: "Malayalam", stbNumber: 979, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_KAIRALI_WE/images/LOGO_HD/image.png" },
+  mazhavilmanoramahd: { channelId: 844, cleanName: "Mazhavil Manorama HD", group: "Entertainment", language: "Malayalam", stbNumber: 953, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Mazhavil_Manorama_HD.png" },
+  mazhavilmanorama: { channelId: 648, cleanName: "Mazhavil Manorama", group: "Entertainment", language: "Malayalam", stbNumber: 954, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Mazhavil_Manorama.png" },
+  manoramanews: { channelId: 662, cleanName: "Manorama News", group: "News", language: "Malayalam", stbNumber: 955, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Manorama_News.png" },
+  mathrubhuminews: { channelId: 780, cleanName: "Mathrubhumi News", group: "News", language: "Malayalam", stbNumber: 956, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Mathrubhumi_News.png" },
+  asianetnews: { channelId: 180, cleanName: "Asianet News", group: "News", language: "Malayalam", stbNumber: 957, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Asianet_News.png" },
+  "24news": { channelId: 1250, cleanName: "24 News", group: "News", language: "Malayalam", stbNumber: 958, logoUrl: "https://sund-images.sunnxt.com/202222/300x300_24News_202222_d63feca0-79ae-47ea-b75a-66c17d456f4c.png" },
+  twentyfournews: { channelId: 1250, cleanName: "Twenty Four News", group: "News", language: "Malayalam", stbNumber: 958, logoUrl: "https://sund-images.sunnxt.com/202222/300x300_24News_202222_d63feca0-79ae-47ea-b75a-66c17d456f4c.png" },
+  news18kerala: { channelId: 965, cleanName: "News18 Kerala", group: "News", language: "Malayalam", stbNumber: 959, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_NEWS18_KERALA/images/LOGO_HD/image.png" },
+  mediaone: { channelId: 910, cleanName: "Media One", group: "News", language: "Malayalam", stbNumber: 960, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_MEDIA_ONE/images/LOGO_HD/image.png" },
+  mediaonetv: { channelId: 910, cleanName: "Media One TV", group: "News", language: "Malayalam", stbNumber: 960, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_MEDIA_ONE/images/LOGO_HD/image.png" },
+  reportertv: { channelId: 1408, cleanName: "Reporter TV", group: "News", language: "Malayalam", stbNumber: 975, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Reporter_TV.png" },
+  janamtv: { channelId: 810, cleanName: "Janam TV", group: "News", language: "Malayalam", stbNumber: 976, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Janam_TV.png" },
+  newsmalayalam24x7: { channelId: 3184, cleanName: "News Malayalam 24x7", group: "News", language: "Malayalam", stbNumber: 977, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_NEWS_MALAYALAM_24X7/images/LOGO_HD/image.png" },
+  kairalitv: { channelId: 710, cleanName: "Kairali TV", group: "Entertainment", language: "Malayalam", stbNumber: 978, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Kairali_TV.png" },
+  kairaliwe: { channelId: 731, cleanName: "Kairali We", group: "Movies", language: "Malayalam", stbNumber: 979, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_KAIRALI_WE/images/LOGO_HD/image.png" },
+  kairaliwetv: { channelId: 731, cleanName: "Kairali WE TV", group: "Movies", language: "Malayalam", stbNumber: 979, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_KAIRALI_WE/images/LOGO_HD/image.png" },
   asianetcinema: { channelId: 8029, cleanName: "Asianet Cinema", group: "Movies", language: "Malayalam", stbNumber: 980, logoUrl: "https://mena-img-cdn-lb.aws.playco.com/ev-livechannels-avod/AVODASIANETCINEMAY2025MML/AVODASIANETCINEMAY2025MML-title-logo-en.png" },
-  safaritv: { channelId: 8030, cleanName: "Safari TV", group: "Infotainment", language: "Malayalam", stbNumber: 981, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Safari_TV.png" },
-  kitevicters: { channelId: 8031, cleanName: "Kite Victers", group: "Education", language: "Malayalam", stbNumber: 982, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/KITE_Victers.png" },
-  rajmusixmalayalam: { channelId: 8032, cleanName: "Raj Musix Malayalam", group: "Music", language: "Malayalam", stbNumber: 983, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_RAJ_MUSIX_MALAYALAM/images/LOGO_HD/image.png" },
-  rajnewsmalayalam: { channelId: 8033, cleanName: "Raj News Malayalam", group: "News", language: "Malayalam", stbNumber: 984, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Raj_News_Malayalam.png" },
+  safaritv: { channelId: 1666, cleanName: "Safari TV", group: "Infotainment", language: "Malayalam", stbNumber: 981, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Safari_TV.png" },
+  kitevicters: { channelId: 1429, cleanName: "Kite Victers", group: "Education", language: "Malayalam", stbNumber: 982, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/KITE_Victers.png" },
+  rajmusixmalayalam: { channelId: 739, cleanName: "Raj Musix Malayalam", group: "Music", language: "Malayalam", stbNumber: 983, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_RAJ_MUSIX_MALAYALAM/images/LOGO_HD/image.png" },
+  rajmusicmalayalam: { channelId: 739, cleanName: "Raj Music Malayalam", group: "Music", language: "Malayalam", stbNumber: 983, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_RAJ_MUSIX_MALAYALAM/images/LOGO_HD/image.png" },
+  rajnewsmalayalam: { channelId: 650, cleanName: "Raj News Malayalam", group: "News", language: "Malayalam", stbNumber: 984, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Raj_News_Malayalam.png" },
   keralavision: { channelId: 8034, cleanName: "Kerala Vision", group: "Entertainment", language: "Malayalam", stbNumber: 985, logoUrl: "https://i.imgur.com/SWNjyyp.png" },
-  shekinahtv: { channelId: 8035, cleanName: "Shekinah TV", group: "Religious", language: "Malayalam", stbNumber: 986, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Shekinah.png" },
-  shalomtv: { channelId: 8036, cleanName: "Shalom TV", group: "Religious", language: "Malayalam", stbNumber: 987, logoUrl: "https://dtil.tmsimg.com/assets/s143774_ld_h15_aa.png?lock=720x540" },
-  harvesttv: { channelId: 8037, cleanName: "Harvest TV", group: "Religious", language: "Malayalam", stbNumber: 988, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_HARVEST_TV_24X7/images/LOGO_HD/image.png" },
-  kaumudytv: { channelId: 8038, cleanName: "Kaumudy TV", group: "Entertainment", language: "Malayalam", stbNumber: 989, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Kaumudy_TV.png" },
-  bigtv24x7: { channelId: 8039, cleanName: "Big TV 24x7", group: "News", language: "Malayalam", stbNumber: 990, logoUrl: "https://i.postimg.cc/rpHrRxR5/big_tv_malayalam.png" },
+  shekinahtv: { channelId: 2004, cleanName: "Shekinah TV", group: "Religious", language: "Malayalam", stbNumber: 986, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Shekinah.png" },
+  shalomtv: { channelId: 606, cleanName: "Shalom TV", group: "Religious", language: "Malayalam", stbNumber: 987, logoUrl: "https://dtil.tmsimg.com/assets/s143774_ld_h15_aa.png?lock=720x540" },
+  shalom: { channelId: 606, cleanName: "Shalom", group: "Religious", language: "Malayalam", stbNumber: 987, logoUrl: "https://dtil.tmsimg.com/assets/s143774_ld_h15_aa.png?lock=720x540" },
+  harvesttv: { channelId: 1643, cleanName: "Harvest TV", group: "Religious", language: "Malayalam", stbNumber: 988, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_HARVEST_TV_24X7/images/LOGO_HD/image.png" },
+  kaumudytv: { channelId: 563, cleanName: "Kaumudy TV", group: "Entertainment", language: "Malayalam", stbNumber: 989, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Kaumudy_TV.png" },
+  bigtv24x7: { channelId: 3567, cleanName: "Big TV 24x7", group: "News", language: "Malayalam", stbNumber: 990, logoUrl: "https://i.postimg.cc/rpHrRxR5/big_tv_malayalam.png" },
   pularitv: { channelId: 8040, cleanName: "Pulari TV", group: "Entertainment", language: "Malayalam", stbNumber: 991, logoUrl: "https://i.imgur.com/v5urG30.png" },
   anandtv: { channelId: 8041, cleanName: "Anand TV", group: "Entertainment", language: "Malayalam", stbNumber: 992, logoUrl: "https://i.imgur.com/5VOPFzs.png" },
   realnewskerala: { channelId: 8042, cleanName: "Real News Kerala", group: "News", language: "Malayalam", stbNumber: 993, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Real_News_Kerala.png" },
@@ -121,6 +126,7 @@ const CHANNEL_METADATA: Record<string, ChannelMeta> = {
   drishyatv: { channelId: 8055, cleanName: "Drishya TV", group: "Entertainment", language: "Malayalam", stbNumber: 1006, logoUrl: "https://play-lh.googleusercontent.com/P1gCOSlZjwEzxi6wy4zcvqYwBf6SdTXiGhnuIAIW8lNu9Ka-v28vXz2vUFqwFXQH6mCeFkQdphJVjYK0Qj30hQ=w240-h480-rw" },
   wayanadvisionplus: { channelId: 8056, cleanName: "Wayanad Vision Plus", group: "Entertainment", language: "Malayalam", stbNumber: 1007, logoUrl: "https://i.ibb.co/zTZk83Z3/wayand-vision-plus.jpg" },
   cctvkunnamkulam: { channelId: 8057, cleanName: "CCTV Kunnamkulam", group: "Entertainment", language: "Malayalam", stbNumber: 1008, logoUrl: "https://i.ibb.co/ndPywxZ/cctv-logo.jpg" },
+  globeontelevision: { channelId: 3565, cleanName: "Globeon Television", group: "Entertainment", language: "Malayalam" },
 
   // Telugu Channels
   etvteluguhd: { channelId: 1973, cleanName: "ETV Telugu HD", group: "Entertainment", language: "Telugu", stbNumber: 961, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/ETV_HD.png" },
@@ -140,7 +146,7 @@ const CHANNEL_METADATA: Record<string, ChannelMeta> = {
 
   // Tamil Channels
   starvijay: { channelId: 8101, cleanName: "Star Vijay", group: "Entertainment", language: "Tamil", stbNumber: 1009, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Star_Vijay.png" },
-  colorstamilhd: { channelId: 8102, cleanName: "Colors Tamil HD", group: "Entertainment", language: "Tamil", stbNumber: 1010, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_COLORS_TAMIL/images/LOGO_HD/image.png" },
+  colorstamilhd: { channelId: 429, cleanName: "Colors Tamil HD", group: "Entertainment", language: "Tamil", stbNumber: 1010, logoUrl: "https://xstreamcp-assets-msp.streamready.in/assets/LIVETV/LIVECHANNEL/LIVETV_LIVETVCHANNEL_COLORS_TAMIL/images/LOGO_HD/image.png" },
   kalaignartv: { channelId: 8103, cleanName: "Kalaignar TV", group: "Entertainment", language: "Tamil", stbNumber: 1011, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Kalaignar_TV.png" },
   kalaignarseithigal: { channelId: 8104, cleanName: "Kalaignar Seithigal", group: "News", language: "Tamil", stbNumber: 1012, logoUrl: "https://dtil.tmsimg.com/assets/s143769_ld_h15_aa.png?lock=720x540" },
   kalaignarmurasu: { channelId: 8105, cleanName: "Kalaignar Murasu", group: "Movies", language: "Tamil", stbNumber: 1013, logoUrl: "https://dtil.tmsimg.com/assets/s143561_ld_h15_aa.png?lock=720x540" },
