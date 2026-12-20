@@ -57,7 +57,7 @@ interface ChannelMeta {
   logoUrl?: string;
 }
 
-export const ZEE_M3U_URL = "https://raw.githubusercontent.com/rathee-ashish/zee-playlist/main/zee.m3u";
+export const ZEE_M3U_URL = "https://raw.githubusercontent.com/maybetv/Jo/refs/heads/main/playlist/Rexz.m3u";
 export const SONY_M3U_URL = "https://vk-playlist.pages.dev/sony.m3u";
 export const LIVE_COOKIE_URL = "https://allinonereborn2.online/jtv-fetch/jstarcookie/cookie.json";
 
