@@ -69,7 +69,7 @@ const CHANNEL_METADATA: Record<string, ChannelMeta> = {
   // Malayalam Channels
   asianethd: { channelId: 443, cleanName: "Asianet HD", group: "Entertainment", language: "Malayalam", stbNumber: 941, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Asianet_HD.png" },
   asianet: { channelId: 1118, cleanName: "Asianet", group: "Entertainment", language: "Malayalam", stbNumber: 942, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Asianet.png" },
-  asianetmovies: { channelId: 1153, cleanName: "Asianet Movies", group: "Movies", language: "Malayalam", stbNumber: 943, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Asianet_Movies.png" },
+  asianetmovies: { channelId: 459, cleanName: "Asianet Movies", group: "Movies", language: "Malayalam", stbNumber: 943, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Asianet_Movies.png" },
   amritatv: { channelId: 723, cleanName: "Amrita TV", group: "Entertainment", language: "Malayalam", stbNumber: 944, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/Amrita_TV.png" },
   ddmalayalam: { channelId: 699, cleanName: "DD Malayalam", group: "Entertainment", language: "Malayalam", stbNumber: 945, logoUrl: "https://jiotvimages.cdn.jio.com/dare_images/images/DD_Malayalam.png" },
   kairalinews: { channelId: 725, cleanName: "Kairali News", group: "News", language: "Malayalam", stbNumber: 946, logoUrl: "https://dtil.tmsimg.com/assets/s143246_ld_h15_aa.png?lock=720x540" },
