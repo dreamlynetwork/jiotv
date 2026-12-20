@@ -8,7 +8,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 const gzipAsync = promisify(zlib.gzip);
 import { getChannels, type Channel } from "../jio/channels";
 import { getNativeEpg } from "../jio/epg";
-import { getPlaybackInfo, proxyUpstream, proxyLicense, rewriteManifest, rewriteMpdForPlayer, manifestDir } from "../proxy/streamProxy";
+import { getPlaybackInfo, proxyUpstream, proxyLicense, rewriteManifest, rewriteMpdForPlayer, manifestDir, isCloudFrontGeoBlock } from "../proxy/streamProxy";
 import { isExtraChannel, getExtraChannelSync, getExtraChannel } from "../jio/extraChannels";
 import { getFavorites, hasCode, getDrmOnlyChannelIds, getStreamMode } from "../store/db";
 import { filterPlaylistChannels, needsWidevine } from "./playlistFilter";
@@ -232,7 +232,7 @@ export async function registerPlaylistRoutes(app: FastifyInstance): Promise<void
     const code = String((req.query as Record<string, unknown>).code ?? "").trim();
     if (!cid || !u) return reply.code(400).send({ error: "cid and u are required" });
     try {
-      const target = decodeURIComponent(u);
+      const target = u;
       const isManifestUrl = /\.(mpd|m3u8)(\?|$)/i.test(target);
       const upstream = await proxyUpstream(cid, target, isManifestUrl ? undefined : (req.headers["range"] as string | undefined));
       // Upstream bytes are served from our origin: never let a text/html answer run script here.
@@ -246,9 +246,15 @@ export async function registerPlaylistRoutes(app: FastifyInstance): Promise<void
         contentType.toLowerCase().includes("dash+xml");
       if (looksManifest) {
         if (!upstream.ok) {
+          const errBody = await upstream.text();
           reply.code(upstream.status);
+          if (isCloudFrontGeoBlock(upstream.status, errBody)) {
+            reply.header("x-geo-blocked", "1");
+            reply.header("content-type", "text/plain; charset=utf-8");
+            return reply.send("CloudFront geo-blocked this stream outside India (HTTP 403).");
+          }
           reply.header("content-type", contentType || "text/plain; charset=utf-8");
-          return reply.send(await upstream.text());
+          return reply.send(errBody);
         }
         const text = await upstream.text();
         const codeQ = code ? `&code=${encodeURIComponent(code)}` : "";

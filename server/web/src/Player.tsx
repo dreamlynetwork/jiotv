@@ -504,7 +504,7 @@ function PlayerBox({
 
   const loadSource = useCallback(async (
     index: number,
-    opts?: { sourcesList?: PlaybackSource[]; allowAutoFallback?: boolean; allowHdDrop?: boolean }
+    opts?: { sourcesList?: PlaybackSource[]; allowAutoFallback?: boolean; allowHdDrop?: boolean; direct?: boolean; geoBlocked?: boolean }
   ) => {
     const sources = opts?.sourcesList ?? backupSourcesRef.current;
     const src = sources[index];
@@ -514,6 +514,8 @@ function PlayerBox({
     const token = ++playTokenRef.current;
     const allowAutoFallback = opts?.allowAutoFallback ?? false;
     const allowHdDrop = opts?.allowHdDrop ?? false;
+    const directMode = opts?.direct ?? false;
+    let sawGeoBlock = opts?.geoBlocked ?? false;
 
     teardownEngine();
     setCurrentBackupIndex(index);
@@ -534,6 +536,16 @@ function PlayerBox({
 
     const failOrFallback = (message: string, { isNotEntitled = false, preferHdDrop = false } = {}) => {
       if (token !== playTokenRef.current) return;
+      if (!directMode && sawGeoBlock && src.name === "M3U Playlist" && isDirectEligible(src.manifestUrl)) {
+        void loadSource(index, {
+          sourcesList: sources,
+          allowAutoFallback,
+          allowHdDrop: false,
+          direct: true,
+          geoBlocked: true,
+        });
+        return;
+      }
       if (preferHdDrop && allowHdDrop) {
         setHdFailed(cid);
         return;
@@ -543,7 +555,7 @@ function PlayerBox({
         return;
       }
       setNotEntitled(isNotEntitled);
-      setError(message);
+      setError(sawGeoBlock ? "This stream is geo-blocked outside India (HTTP 403)." : message);
       setLoading(false);
     };
 
@@ -591,6 +603,10 @@ function PlayerBox({
         };
         hls.on(Hls.Events.ERROR, (_e, data) => {
           console.error("[hls.js]", data.type, data.details, data.reason ?? "", data.error ?? "", data);
+          const xhr = (data as any)?.networkDetails as XMLHttpRequest | undefined;
+          if (xhr?.status === 403 && xhr.getResponseHeader?.("x-geo-blocked") === "1") {
+            sawGeoBlock = true;
+          }
           if (data.fatal) {
             failOrFallback(
               isCatchup
@@ -615,7 +631,7 @@ function PlayerBox({
         hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, syncTracks);
         hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, syncTracks);
         hls.on(Hls.Events.SUBTITLE_TRACK_SWITCH, syncTracks);
-        hls.loadSource(proxied(src.manifestUrl));
+        hls.loadSource(directMode ? src.manifestUrl : proxied(src.manifestUrl));
         hls.attachMedia(video);
         return;
       }
@@ -656,15 +672,27 @@ function PlayerBox({
         player.configure({ drm: { servers: { "com.widevine.alpha": apiUrl(`/api/play/${encodeURIComponent(activeCid)}/license`) } } });
       }
       const proxyPrefix = apiUrl("/api/proxy");
-      player.getNetworkingEngine().registerRequestFilter((type: any, request: any) => {
-        if (type === shaka.net.NetworkingEngine.RequestType.LICENSE) return;
-        request.uris = request.uris.map((u: string) => {
-          const alreadyProxied = u.startsWith("/api/proxy") || u.startsWith(proxyPrefix);
-          return alreadyProxied || !/^https?:\/\//i.test(u) ? u : proxied(u);
+      if (!directMode) {
+        player.getNetworkingEngine().registerRequestFilter((type: any, request: any) => {
+          if (type === shaka.net.NetworkingEngine.RequestType.LICENSE) return;
+          request.uris = request.uris.map((u: string) => {
+            const alreadyProxied = u.startsWith("/api/proxy") || u.startsWith(proxyPrefix);
+            return alreadyProxied || !/^https?:\/\//i.test(u) ? u : proxied(u);
+          });
         });
-      });
+        player.getNetworkingEngine().registerResponseFilter((_type: any, response: any) => {
+          const geoHeader = response?.headers?.["x-geo-blocked"] ?? response?.headers?.["X-Geo-Blocked"];
+          if (response?.status === 403 && geoHeader === "1") {
+            sawGeoBlock = true;
+          }
+        });
+      }
       player.addEventListener("error", (e: any) => {
         if (e?.detail?.severity !== shaka.util.Error.Severity.CRITICAL) return;
+        const shakaStatus = e?.detail?.data?.[1];
+        if (shakaStatus === 403 && /block access from your country/i.test(String(e?.detail?.data?.[4] ?? ""))) {
+          sawGeoBlock = true;
+        }
         failOrFallback(drmMessage(e?.detail), { preferHdDrop: true });
       });
       if (lowLatencyRef.current) {
@@ -1569,6 +1597,17 @@ function hlsMessage(data: any): string {
   // channel isn't in the account's plan (a genuine media error is rare for these clear streams).
   if (data?.type === "networkError") return "Stream unavailable — the CDN returned an error (often the channel isn’t in your plan).";
   return "Playback error — couldn’t load this stream.";
+}
+
+function isDirectEligible(manifestUrl: string): boolean {
+  try {
+    const u = new URL(manifestUrl);
+    const h = u.hostname.toLowerCase();
+    const isJio = h === "jio.com" || h.endsWith(".jio.com") || h.endsWith(".jiocdn.com");
+    return u.protocol === "https:" && !isJio && !manifestUrl.includes("__hdnea__");
+  } catch {
+    return false;
+  }
 }
 
 function parseClearKeys(raw: string): Record<string, string> {

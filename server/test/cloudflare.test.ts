@@ -169,3 +169,32 @@ test("Cloudflare Pages XMLTV config saves cookie, syncs programmes, and serves /
     globalThis.fetch = realFetch;
   }
 });
+
+test("Cloudflare Pages proxy preserves percent-encoded CloudFront URLs and flags geo-blocked 403s", async () => {
+  const realFetch = globalThis.fetch;
+  let capturedUpstream = "";
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (u.includes("d1iwj24qiokrul.cloudfront.net")) {
+      capturedUpstream = u;
+      return new Response(
+        "<HTML><BODY>The Amazon CloudFront distribution is configured to block access from your country.</BODY></HTML>",
+        { status: 403, headers: { "content-type": "text/html" } }
+      );
+    }
+    return new Response("", { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    const signedUrl = "https://d1iwj24qiokrul.cloudfront.net/live/media/9XM/hls_fta/9XM.m3u8?Signature=abc%2Bdef%3D";
+    const res = await handlePagesRequest(
+      new Request(`https://jtv.pages.dev/api/proxy?cid=443&u=${encodeURIComponent(signedUrl)}`)
+    );
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.get("x-geo-blocked"), "1");
+    assert.equal(capturedUpstream, signedUrl);
+    assert.ok((await res.text()).includes("geo-blocked"));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

@@ -5,6 +5,7 @@ import { refreshNow } from "../refresh";
 import { getStoredCredentials, saveStreamMode } from "../store/db";
 import { isExtraChannel, getExtraChannel } from "../jio/extraChannels";
 import {
+  isCloudFrontGeoBlock,
   isJioHost,
   isJioUpstream,
   manifestDir,
@@ -12,7 +13,7 @@ import {
   rewriteMpdForPlayer,
 } from "./manifestUtils";
 
-export { isJioHost, isJioUpstream, manifestDir, rewriteManifest, rewriteMpdForPlayer };
+export { isCloudFrontGeoBlock, isJioHost, isJioUpstream, manifestDir, rewriteManifest, rewriteMpdForPlayer };
 
 interface CachedStream {
   key: string;

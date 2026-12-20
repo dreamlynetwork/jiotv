@@ -4,6 +4,7 @@ import {
   isTokenExpired,
   LIVE_COOKIE_URL,
   parseLiveTokensJson,
+  REXZ_M3U_URL,
   SONY_M3U_URL,
   tokenFits,
   ZEE_M3U_URL,
@@ -19,7 +20,7 @@ import {
   parseXmltvText,
   XMLTV_REFRESH_INTERVAL_MS,
 } from "../jio/xmltvParser";
-import { isJioUpstream, rewriteManifest, rewriteMpdForPlayer } from "../proxy/manifestUtils";
+import { isCloudFrontGeoBlock, isJioUpstream, rewriteManifest, rewriteMpdForPlayer } from "../proxy/manifestUtils";
 import { assertSafeExternalUrl } from "../util/safeUrl";
 import {
   dateKeyToDayOffset,
@@ -247,8 +248,12 @@ async function getExtraMap(force = false): Promise<Map<string, ExtraChannel>> {
         return "";
       }
     };
-    const [zeeText, sonyText] = await Promise.all([fetchText(ZEE_M3U_URL), fetchText(SONY_M3U_URL)]);
-    const map = buildExtraChannelMap([zeeText, sonyText]);
+    const [zeeText, rexzText, sonyText] = await Promise.all([
+      fetchText(ZEE_M3U_URL),
+      fetchText(REXZ_M3U_URL),
+      fetchText(SONY_M3U_URL),
+    ]);
+    const map = buildExtraChannelMap([rexzText, zeeText, sonyText]);
     await refreshLiveTokens(map);
     cachedMap = map;
     cachedAt = Date.now();
@@ -461,7 +466,18 @@ async function proxyStreamResponse(
 
   if (looksManifest) {
     if (!upstream.ok) {
-      return new Response(await upstream.text(), {
+      const errBody = await upstream.text();
+      if (isCloudFrontGeoBlock(upstream.status, errBody)) {
+        return new Response("CloudFront geo-blocked this stream outside India (HTTP 403).", {
+          status: upstream.status,
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "x-geo-blocked": "1",
+            ...securityHeaders,
+          },
+        });
+      }
+      return new Response(errBody, {
         status: upstream.status,
         headers: {
           "content-type": contentType || "text/plain; charset=utf-8",
@@ -835,7 +851,7 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
     const rawU = url.searchParams.get("u") ?? "";
     if (!cid || !rawU) return json({ error: "cid and u are required" }, 400);
     try {
-      const targetUrl = decodeURIComponent(rawU);
+      const targetUrl = rawU;
       const segPrefix = `/api/proxy?cid=${encodeURIComponent(cid)}&u=`;
       return await proxyStreamResponse(cid, targetUrl, segPrefix, request.headers.get("range"));
     } catch (err) {
@@ -879,7 +895,7 @@ export async function handlePagesRequest(request: Request, env: PagesEnv = {}): 
     const rawU = url.searchParams.get("u") ?? "";
     if (!cid || !rawU) return json({ error: "cid and u are required" }, 400);
     try {
-      const targetUrl = decodeURIComponent(rawU);
+      const targetUrl = rawU;
       const segPrefix = `${url.origin}/seg?cid=${encodeURIComponent(cid)}&u=`;
       return await proxyStreamResponse(cid, targetUrl, segPrefix, request.headers.get("range"));
     } catch (err) {

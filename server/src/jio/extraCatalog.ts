@@ -57,12 +57,13 @@ interface ChannelMeta {
   logoUrl?: string;
 }
 
-export const ZEE_M3U_URL = "https://raw.githubusercontent.com/maybetv/Jo/refs/heads/main/playlist/Rexz.m3u";
+export const ZEE_M3U_URL = "https://raw.githubusercontent.com/rathee-ashish/zee-playlist/main/zee.m3u";
+export const REXZ_M3U_URL = "https://raw.githubusercontent.com/maybetv/Jo/refs/heads/main/playlist/Rexz.m3u";
 export const SONY_M3U_URL = "https://vk-playlist.pages.dev/sony.m3u";
 export const LIVE_COOKIE_URL = "https://allinonereborn2.online/jtv-fetch/jstarcookie/cookie.json";
 
-// v7: corrects Malayalam & Colors Tamil HD channelIds to JioTV IDs and adds Globeon Television (3565).
-const CACHE_FILE_NAME = "extra_channels_cache_v7.json";
+// v9: fixes Rexz.m3u name normalization (& -> and), missing Zee aliases, and prioritizes non-expired streams over expired zee.m3u tokens.
+const CACHE_FILE_NAME = "extra_channels_cache_v9.json";
 const COOKIE_CACHE_FILE_NAME = "extra_cookies_cache.json";
 
 const CHANNEL_METADATA: Record<string, ChannelMeta> = {
@@ -221,6 +222,7 @@ const CHANNEL_METADATA: Record<string, ChannelMeta> = {
   zing: { channelId: 585, cleanName: "Zing", group: "Music", language: "Hindi", stbNumber: 453 },
   zeebharat: { channelId: 652, cleanName: "Zee Bharat", group: "News", language: "Hindi", stbNumber: 1022 },
   zeepunjabharyanahimachalpradesh: { channelId: 654, cleanName: "Zee Punjab Haryana HP", group: "News", language: "Punjabi", stbNumber: 9029 },
+  zeepunjabharyanahimachal: { channelId: 654, cleanName: "Zee Punjab Haryana HP", group: "News", language: "Punjabi", stbNumber: 9029 },
   zeepunjabharyanahp: { channelId: 654, cleanName: "Zee Punjab Haryana HP", group: "News", language: "Punjabi", stbNumber: 9029 },
   zeemadhyapradeshchattisgarh: { channelId: 658, cleanName: "Zee MP Chattisgarh", group: "News", language: "Hindi", stbNumber: 1017 },
   zeempchattisgarh: { channelId: 658, cleanName: "Zee MP Chattisgarh", group: "News", language: "Hindi", stbNumber: 1017 },
@@ -239,6 +241,8 @@ const CHANNEL_METADATA: Record<string, ChannelMeta> = {
   zeezesthd: { channelId: 2757, cleanName: "Zee Zest HD", group: "Lifestyle", language: "English" },
   zeethirai: { channelId: 2256, cleanName: "Zee Thirai", group: "Movies", language: "Tamil", stbNumber: 922 },
   zeethiraihd: { channelId: 3051, cleanName: "Zee Thirai HD", group: "Movies", language: "Tamil", stbNumber: 923 },
+  zeesarthak: { channelId: 722, cleanName: "Zee Sarthak", group: "Entertainment", language: "Odia" },
+  zeebanglasonar: { channelId: 3476, cleanName: "Zee Bangla Sonar", group: "Entertainment", language: "Bengali" },
 
   // Star Sports Channels
   starsportsselect1hd: { channelId: 460, cleanName: "Star Sports Select 1 HD", group: "Sports", language: "English", stbNumber: 410 },
@@ -965,7 +969,7 @@ https://gemtv.circle7stream.com/gem/fcce47a8559e30755582c396ce7fce9e.sdp/playlis
 
 
 function normalizeNameKey(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return s.toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]/g, "");
 }
 
 function parseM3uTag(line: string, tag: string): string {
@@ -1168,11 +1172,15 @@ export function buildExtraChannelMap(remotePlaylists: string[] = []): Map<string
   channels.push(...parseM3u(EMBEDDED_REGIONAL_M3U, fallbackState));
 
   const map = new Map<string, ExtraChannel>();
-  const seenNumbers = new Set<number>();
   for (const ch of channels) {
-    if (seenNumbers.has(ch.channelNumber)) continue;
-    seenNumbers.add(ch.channelNumber);
-    map.set(String(ch.channelNumber), ch);
+    const key = String(ch.channelNumber);
+    const existing = map.get(key);
+    if (existing) {
+      const existingExpired = isTokenExpired(existing.streamUrl, existing.cookie);
+      const nextExpired = isTokenExpired(ch.streamUrl, ch.cookie);
+      if (!(existingExpired && !nextExpired)) continue;
+    }
+    map.set(key, ch);
     map.set(`zee_${ch.channelNumber}`, ch);
   }
   return map;

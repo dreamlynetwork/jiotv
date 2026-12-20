@@ -14,6 +14,11 @@ export function isJioHost(raw: string): boolean {
   return h === "jio.com" || h.endsWith(".jio.com") || h.endsWith(".jiocdn.com");
 }
 
+/** Detects CloudFront's regional access block HTML page (HTTP 403). */
+export function isCloudFrontGeoBlock(status: number, body: string): boolean {
+  return status === 403 && /block access from your country/i.test(body);
+}
+
 /**
  * Hosts the proxy may fetch at all: Jio, plus the third-party CDNs extra (non-Jio) channels stream
  * from. Without this, `/seg?u=https://anything` would reach the LAN / cloud metadata and stream the

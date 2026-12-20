@@ -14,7 +14,7 @@ import {
 import { getXmltvEpg, ensureXmltvFresh, refreshXmltv, xmltvStatus } from "../jio/xmltvEpg";
 import { getEpgConfig, setEpgConfig } from "../store/settings";
 import { getFavorites, toggleFavorite, setFavorites } from "../store/db";
-import { getPlaybackInfo, proxyUpstream, proxyLicense, rewriteManifest } from "../proxy/streamProxy";
+import { getPlaybackInfo, proxyUpstream, proxyLicense, rewriteManifest, isCloudFrontGeoBlock } from "../proxy/streamProxy";
 import { assertSafeExternalUrl } from "../util/safeUrl";
 import {
   addCustomPlaylistUrl,
@@ -255,7 +255,7 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
       const { cid, u } = req.query;
       if (!cid || !u) return reply.code(400).send({ error: "cid and u are required" });
       try {
-        const target = decodeURIComponent(u);
+        const target = u;
         // Don't forward Range for manifests: we buffer + rewrite the whole document, and a partial
         // (206) response would truncate it. Segments still honour Range for seeking.
         const isManifestUrl = /\.(mpd|m3u8)(\?|$)/i.test(target);
@@ -272,9 +272,15 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
           contentType.toLowerCase().includes("dash+xml");
         if (looksManifest) {
           if (!upstream.ok) {
+            const errBody = await upstream.text();
             reply.code(upstream.status);
+            if (isCloudFrontGeoBlock(upstream.status, errBody)) {
+              reply.header("x-geo-blocked", "1");
+              reply.header("content-type", "text/plain; charset=utf-8");
+              return reply.send("CloudFront geo-blocked this stream outside India (HTTP 403).");
+            }
             reply.header("content-type", contentType || "text/plain; charset=utf-8");
-            return reply.send(await upstream.text());
+            return reply.send(errBody);
           }
           const text = await upstream.text();
           const baseManifestUrl = upstream.url || target;

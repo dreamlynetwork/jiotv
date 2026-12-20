@@ -10,6 +10,7 @@ import {
   isTokenExpired,
   LIVE_COOKIE_URL,
   parseLiveTokensJson,
+  REXZ_M3U_URL,
   SONY_M3U_URL,
   tokenFits,
   ZEE_M3U_URL,
@@ -18,8 +19,8 @@ import {
 
 export { clearKeyToShakaDrm, isTokenExpired, tokenFits, type ExtraChannel };
 
-// v7: corrects Malayalam & Colors Tamil HD channelIds to JioTV IDs and adds Globeon Television (3565).
-const CACHE_FILE_NAME = "extra_channels_cache_v7.json";
+// v9: fixes Rexz.m3u name normalization (& -> and), missing Zee aliases, and prioritizes non-expired streams over expired zee.m3u tokens.
+const CACHE_FILE_NAME = "extra_channels_cache_v9.json";
 const COOKIE_CACHE_FILE_NAME = "extra_cookies_cache.json";
 
 // In-memory channel cache
@@ -78,26 +79,24 @@ export async function loadExtraChannels(force = false): Promise<void> {
   }
 
   inflightUpdate = (async () => {
-    let zeeM3uText = "";
-    let sonyM3uText = "";
+    const fetchText = async (url: string) => {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
+        return res.ok ? await res.text() : "";
+      } catch {
+        return "";
+      }
+    };
 
-    // 1. Fetch remote playlists with fallback
-    try {
-      const res = await fetch(ZEE_M3U_URL, { signal: AbortSignal.timeout(12_000) });
-      if (res.ok) zeeM3uText = await res.text();
-    } catch {
-      // fallback
-    }
-
-    try {
-      const res = await fetch(SONY_M3U_URL, { signal: AbortSignal.timeout(12_000) });
-      if (res.ok) sonyM3uText = await res.text();
-    } catch {
-      // fallback
-    }
+    // 1. Fetch remote playlists in parallel with fallback
+    const [zeeM3uText, rexzM3uText, sonyM3uText] = await Promise.all([
+      fetchText(ZEE_M3U_URL),
+      fetchText(REXZ_M3U_URL),
+      fetchText(SONY_M3U_URL),
+    ]);
 
     const customTexts = loadCustomPlaylistTexts();
-    extraChannelsMap = buildExtraChannelMap([...customTexts, zeeM3uText, sonyM3uText]);
+    extraChannelsMap = buildExtraChannelMap([...customTexts, rexzM3uText, zeeM3uText, sonyM3uText]);
     lastLoadedAt = Date.now();
     invalidateChannelsCache();
 

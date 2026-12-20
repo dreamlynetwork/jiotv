@@ -140,6 +140,46 @@ https://example.com/shalom.m3u8`;
   assert.equal(byName.get("Shalom"), 606);
 });
 
+test("buildExtraChannelMap normalizes & names and replaces expired tokens with fresh Rexz.m3u streams", async () => {
+  const { buildExtraChannelMap, parseM3u } = await import("../src/jio/extraCatalog");
+  const expiredZee = `#EXTM3U
+#EXTINF:-1 tvg-name="Zee TV HD" group-title="Entertainment",Zee TV HD
+#EXTVLCOPT:http-cookie=__hdnea__=st=1000~exp=1500~acl=/bpk-tv/ZEE_TV_HD/*
+https://jiotvpllive.cdn.jio.com/bpk-tv/ZeeTVHD_BTS/WDVLive/index.mpd`;
+  const rexz = `#EXTM3U
+#EXTINF:-1 tvg-name="&Pictures HD" group-title="Movies",&Pictures HD
+#KODIPROP:inputstream.adaptive.license_type=org.w3.clearkey
+#KODIPROP:inputstream.adaptive.license_key=2fda05d7732d4be296cd104ab973cd40:6a944e46d34eff7ab5755c538d7613c4
+https://d1iwj24qiokrul.cloudfront.net/live/media/And_Pictures_HD/dash/And_Pictures_HD.mpd
+#EXTINF:-1 tvg-name="&Tv HD" group-title="Entertainment",&Tv HD
+#KODIPROP:inputstream.adaptive.license_type=org.w3.clearkey
+#KODIPROP:inputstream.adaptive.license_key=0889499200b24cb684c382404a3c0a3d:025a2e95206bd1558f1e0df01c8be588
+https://d1iwj24qiokrul.cloudfront.net/live/media/And_Tv_HD/dash/And_Tv_HD.mpd
+#EXTINF:-1 tvg-name="Zee TV HD" group-title="Entertainment",Zee TV HD
+#KODIPROP:inputstream.adaptive.license_type=org.w3.clearkey
+#KODIPROP:inputstream.adaptive.license_key=11111111111111111111111111111111:22222222222222222222222222222222
+https://d1iwj24qiokrul.cloudfront.net/live/media/ZEE_TV_HD/dash/ZEE_TV_HD.mpd
+#EXTINF:-1 tvg-name="Zee Punjab Haryana Himachal" group-title="News",Zee Punjab Haryana Himachal
+https://d1iwj24qiokrul.cloudfront.net/live/media/ZEE_PUNJABI_HARYANA/dash/index.mpd
+#EXTINF:-1 tvg-name="Zee Sarthak" group-title="Entertainment",Zee Sarthak
+https://d1iwj24qiokrul.cloudfront.net/live/media/Zee_Sarthak/dash/Zee_Sarthak.mpd
+#EXTINF:-1 tvg-name="Zee Bangla Sonar" group-title="Entertainment",Zee Bangla Sonar
+https://d1iwj24qiokrul.cloudfront.net/live/media/Zee_Bangla_Cinema/dash/Zee_Bangla_Cinema.mpd`;
+
+  const parsed = parseM3u(rexz);
+  const byId = new Map(parsed.map((c) => [c.id, c]));
+  assert.equal(byId.get("185")?.name, "And Pictures HD");
+  assert.equal(byId.get("472")?.name, "And TV HD");
+  assert.equal(byId.get("654")?.name, "Zee Punjab Haryana HP");
+  assert.equal(byId.get("722")?.name, "Zee Sarthak");
+  assert.equal(byId.get("3476")?.name, "Zee Bangla Sonar");
+
+  // Even when the expired playlist comes first, the non-expired Rexz stream wins
+  const map = buildExtraChannelMap([expiredZee, rexz]);
+  assert.equal(map.get("167")?.streamUrl, "https://d1iwj24qiokrul.cloudfront.net/live/media/ZEE_TV_HD/dash/ZEE_TV_HD.mpd");
+  assert.equal(map.get("167")?.licenseKey, "11111111111111111111111111111111:22222222222222222222222222222222");
+});
+
 test("isTokenExpired logic", () => {
   const expiredUrl = "https://example.com/index.mpd?__hdnea__=st=1000~exp=1500~acl=/*";
   assert.equal(isTokenExpired(expiredUrl), true);
