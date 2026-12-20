@@ -1,9 +1,11 @@
+import { config } from "../config";
 import { getStreamData, GeturlAuthError, type StreamData, type CatchupParams } from "../jio/stream";
 import type { AuthData } from "../jio/types";
 import { extractHdneaToken, extractTokenExpiryEpochSec } from "../jio/hdnea";
 import { refreshNow } from "../refresh";
 import { getStoredCredentials, saveStreamMode } from "../store/db";
 import { isExtraChannel, getExtraChannel } from "../jio/extraChannels";
+import { assertSafeExternalUrl } from "../util/safeUrl";
 import {
   isCloudFrontGeoBlock,
   isJioHost,
@@ -299,6 +301,44 @@ export async function proxyLicense(channelId: string, challenge: Buffer): Promis
   return Buffer.from(await res.arrayBuffer());
 }
 
+/** Forwards a license challenge to the server's configured licensed multi-DRM endpoint (never exposing tokens to clients). */
+export async function proxyConfiguredDrmLicense(challenge: Buffer): Promise<Buffer> {
+  if (!config.drm.licenseUrl) throw new Error("No licensed DRM server URL configured (set DRM_LICENSE_URL).");
+  const initialUrl = assertSafeExternalUrl(config.drm.licenseUrl);
+  const allowedOrigin = initialUrl.origin;
+  const headers: Record<string, string> = { "Content-Type": "application/octet-stream" };
+  if (config.drm.authToken) {
+    if (!/^[A-Za-z0-9-]+$/.test(config.drm.authHeader)) {
+      throw new Error("Invalid DRM_LICENSE_AUTH_HEADER name.");
+    }
+    headers[config.drm.authHeader] = config.drm.authToken;
+  }
+
+  let currentUrl = initialUrl.toString();
+  let res: Response | null = null;
+  for (let hops = 0; hops <= 3; hops++) {
+    const hopUrl = assertSafeExternalUrl(currentUrl);
+    if (hopUrl.origin !== allowedOrigin) {
+      throw new Error("Refusing to follow DRM license redirect to a different origin.");
+    }
+    res = await fetch(hopUrl.toString(), {
+      method: "POST",
+      headers,
+      body: new Uint8Array(challenge),
+      redirect: "manual",
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    });
+    const loc = res.headers.get("location");
+    if (res.status >= 300 && res.status < 400 && loc && hops < 3) {
+      currentUrl = new URL(loc, hopUrl).toString();
+      continue;
+    }
+    break;
+  }
+  if (!res || !res.ok) throw new Error(`DRM license request failed (HTTP ${res?.status ?? 0})`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
 export interface PlaybackSource {
   name: string;
   channelId: string;
@@ -306,6 +346,7 @@ export interface PlaybackSource {
   manifestUrl: string;
   hasDrm: boolean;
   licenseKey?: string;
+  licenseServerUrl?: string;
   entitled: boolean;
 }
 
@@ -340,13 +381,15 @@ export async function getPlaybackInfo(key: string) {
   if (extraLookup) {
     const ch = await getExtraChannel(extraLookup);
     if (ch) {
+      const useServerDrm = ch.isMpd && !ch.licenseKey && Boolean(config.drm.licenseUrl);
       sources.push({
         name: "M3U Playlist",
         channelId: `m3u.${extraLookup}`,
         isMpd: ch.isMpd,
         manifestUrl: ch.streamUrl,
-        hasDrm: ch.isMpd && !!ch.licenseKey,
+        hasDrm: ch.isMpd && (!!ch.licenseKey || useServerDrm),
         licenseKey: ch.licenseKey,
+        ...(useServerDrm ? { licenseServerUrl: "/api/drm/license" } : {}),
         entitled: true,
       });
     }

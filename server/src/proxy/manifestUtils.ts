@@ -128,7 +128,14 @@ export function rewriteManifest(
   const proxyPrefix = segPrefix;
 
   if (isMpd) {
-    if (!/<BaseURL\b/i.test(body)) return body.replace(/(<MPD\b[^>]*>)/i, `$1<BaseURL>${baseDir}</BaseURL>`);
+    let safeBaseDir = baseDir;
+    try {
+      safeBaseDir = manifestDir(requestedUrl);
+    } catch {
+      /* keep fallback slice */
+    }
+    const escapedBaseDir = safeBaseDir.replace(/&/g, "&amp;");
+    if (!/<BaseURL\b/i.test(body)) return body.replace(/(<MPD\b[^>]*>)/i, `$1<BaseURL>${escapedBaseDir}</BaseURL>`);
     return body.replace(/<BaseURL>([^<]*)<\/BaseURL>/gi, (m, raw: string) => {
       const trimmed = raw.trim().replace(/&amp;/g, "&");
       if (/^https?:\/\//i.test(trimmed)) return m;

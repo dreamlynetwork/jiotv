@@ -23,6 +23,7 @@ export interface PlaybackSource {
   manifestUrl: string;
   hasDrm: boolean;
   licenseKey?: string;
+  licenseServerUrl?: string;
   entitled: boolean;
 }
 
@@ -32,6 +33,7 @@ export interface PlaybackInfo {
   manifestUrl: string;
   hasDrm: boolean;
   licenseKey?: string;
+  licenseServerUrl?: string;
   entitled: boolean;
   sources?: PlaybackSource[];
 }

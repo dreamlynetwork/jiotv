@@ -84,6 +84,14 @@ test("rewriteManifest resolves relative MPD BaseURL cleanly without duplicating 
   const mpdNoBase = `<MPD><Period></Period></MPD>`;
   const outNoBase = rewriteManifest(mpdNoBase, "application/dash+xml", "https://cdn.example.com/live/master.mpd", "/api/proxy?u=");
   assert.ok(outNoBase?.includes("<BaseURL>https://cdn.example.com/live/</BaseURL>"));
+
+  const outSignedNoBase = rewriteManifest(
+    mpdNoBase,
+    "application/dash+xml",
+    "https://d1.cloudfront.net/live/channel/master.mpd?Policy=a/b&Signature=c&Key-Pair-Id=K1",
+    "/api/proxy?u="
+  );
+  assert.ok(outSignedNoBase?.includes("<BaseURL>https://d1.cloudfront.net/live/channel/</BaseURL>"));
 });
 
 test("fetchOffset maps EPG program title, description, poster URL, episode number, and rating", async () => {

@@ -14,7 +14,8 @@ import {
 import { getXmltvEpg, ensureXmltvFresh, refreshXmltv, xmltvStatus } from "../jio/xmltvEpg";
 import { getEpgConfig, setEpgConfig } from "../store/settings";
 import { getFavorites, toggleFavorite, setFavorites } from "../store/db";
-import { getPlaybackInfo, proxyUpstream, proxyLicense, rewriteManifest, isCloudFrontGeoBlock } from "../proxy/streamProxy";
+import { config } from "../config";
+import { getPlaybackInfo, proxyUpstream, proxyLicense, proxyConfiguredDrmLicense, rewriteManifest, isCloudFrontGeoBlock } from "../proxy/streamProxy";
 import { assertSafeExternalUrl } from "../util/safeUrl";
 import {
   addCustomPlaylistUrl,
@@ -313,6 +314,29 @@ export async function registerPlayRoutes(app: FastifyInstance): Promise<void> {
       try {
         const challenge = req.body as Buffer;
         const license = await proxyLicense(req.params.id, challenge);
+        reply.header("content-type", "application/octet-stream");
+        return reply.send(license);
+      } catch (err) {
+        return reply.code(502).send({ error: (err as Error).message });
+      }
+    }
+  );
+
+  // Configured licensed multi-DRM server status & proxy (never reveals endpoint URL or auth token).
+  app.get("/api/drm/status", { preHandler: requireAdmin }, async () => ({
+    configured: Boolean(config.drm.licenseUrl),
+  }));
+
+  app.post(
+    "/api/drm/license",
+    { config: { rateLimit: { max: 60, timeWindow: "1 minute" } }, bodyLimit: 64 * 1024, preHandler: requireAdmin },
+    async (req, reply) => {
+      const challenge = req.body;
+      if (!Buffer.isBuffer(challenge) || challenge.length === 0) {
+        return reply.code(400).send({ error: "Empty license challenge" });
+      }
+      try {
+        const license = await proxyConfiguredDrmLicense(challenge);
         reply.header("content-type", "application/octet-stream");
         return reply.send(license);
       } catch (err) {

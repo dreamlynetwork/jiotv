@@ -668,6 +668,16 @@ function PlayerBox({
       if (src.licenseKey) {
         const clearKeys = parseClearKeys(src.licenseKey);
         if (Object.keys(clearKeys).length > 0) player.configure({ drm: { clearKeys } });
+      } else if (src.licenseServerUrl) {
+        const licUrl = apiUrl(src.licenseServerUrl);
+        player.configure({
+          drm: {
+            servers: {
+              "com.widevine.alpha": licUrl,
+              "com.microsoft.playready": licUrl,
+            },
+          },
+        });
       } else if (src.hasDrm) {
         player.configure({ drm: { servers: { "com.widevine.alpha": apiUrl(`/api/play/${encodeURIComponent(activeCid)}/license`) } } });
       }
@@ -778,6 +788,7 @@ function PlayerBox({
             manifestUrl: info.manifestUrl,
             hasDrm: info.hasDrm,
             licenseKey: info.licenseKey,
+            licenseServerUrl: info.licenseServerUrl,
             entitled: info.entitled,
           }];
 

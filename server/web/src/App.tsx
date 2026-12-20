@@ -142,7 +142,8 @@ function SetupWizard({ onDone }: { onDone: () => void }) {
   const create = () => pw.length < 4 ? setErr("Use at least 4 characters.") : pw !== pw2 ? setErr("Passwords don’t match.") : go(() => api.setup({ password: pw }));
   return (
     <Centered>
-      <h1>Welcome to JTV</h1>
+      <img src="/dreamly5tv.png" alt="Dreamly5 LIVE TV" className="h-12 w-auto object-contain mb-3 block" />
+      <h1>Welcome</h1>
       <p className="text-muted text-sm mt-1 mb-5">First run — set an admin password (saved on the server, no <code>.env</code>).</p>
       <label className="text-sm text-muted">Admin password</label>
       <input className="input mt-1.5" type="password" value={pw} onChange={(e) => setPw(e.target.value)} />
@@ -161,7 +162,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
   const submit = async () => { setErr(""); setBusy(true); try { await api.login(pw); onLogin(); } catch (e: any) { setErr(e.message); } finally { setBusy(false); } };
   return (
     <Centered>
-      <h1>JTV Server</h1>
+      <img src="/dreamly5tv.png" alt="Dreamly5 LIVE TV" className="h-12 w-auto object-contain mb-3 block" />
       <p className="text-muted text-sm mt-1 mb-5">Sign in to the dashboard.</p>
       <label className="text-sm text-muted">Admin password or master key</label>
       <input className="input mt-1.5" type="password" value={pw} onChange={(e) => setPw(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} />
@@ -179,10 +180,9 @@ function Layout({ onLogout }: { onLogout: () => void }) {
   return (
     <div className="h-full flex flex-col">
       <header className="flex items-center gap-2 sm:gap-4 px-3 sm:px-5 h-14 border-b border-border shrink-0">
-        <div className="flex items-center gap-2 shrink-0">
-          <img src="/favicon.svg" alt="" className="w-8 h-8" />
-          <span className="font-semibold tracking-tight">JTV<span className="text-muted font-normal hidden sm:inline"> Server</span></span>
-        </div>
+        <NavLink to="/channels" className="flex items-center shrink-0" aria-label="Dreamly5 LIVE TV">
+          <img src="/dreamly5tv.png" alt="Dreamly5 LIVE TV" className="h-9 sm:h-10 w-auto object-contain block" />
+        </NavLink>
         {/* On phones the nav sits on the right (theme/logout are hidden); on desktop it follows the logo. */}
         <nav className="min-w-0 overflow-x-auto no-scrollbar ml-auto md:ml-2">
           <div className="tabs">

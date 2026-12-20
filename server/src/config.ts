@@ -67,6 +67,12 @@ export const config = {
   // Docker port mapping, when it differs from PORT).
   serverName: process.env.SERVER_NAME ?? "",
   publicPort: Number(process.env.PUBLIC_PORT ?? process.env.PORT ?? 3000),
+  // Optional licensed multi-DRM server configuration (keys/tokens remain server-side only).
+  drm: {
+    licenseUrl: (process.env.DRM_LICENSE_URL ?? "").trim(),
+    authHeader: (process.env.DRM_LICENSE_AUTH_HEADER ?? "Authorization").trim() || "Authorization",
+    authToken: (process.env.DRM_LICENSE_AUTH_TOKEN ?? "").trim(),
+  },
 };
 
 /** Shared Jio API constants (mirrors the Android app's JioApiClient). */
