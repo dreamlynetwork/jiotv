@@ -10,6 +10,7 @@ import {
 import { useLangFilter, LanguageMenu, usePrefQuality, QualitySelect, CategoryMenu } from "./lang";
 import { loadChannels, invalidateClientChannels, cardLanguages, feedFor, readRecent, type Card } from "./channels";
 import { ChannelLogo } from "./ProgramVisuals";
+import { SplashScreen } from "./SplashScreen";
 
 /* ── theme ─────────────────────────────────────────────────────────────── */
 type ThemeMode = "dark" | "light";
@@ -104,29 +105,42 @@ export default function App() {
 function AppShell() {
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [state, setState] = useState<{ needsSetup: boolean; authEnabled: boolean } | null>(null);
+  const [showSplash, setShowSplash] = useState(true);
+  const handleSplashDone = useCallback(() => setShowSplash(false), []);
 
   useEffect(() => {
     api.setupState().then(setState).catch(() => setState({ needsSetup: false, authEnabled: false }));
     api.adminStatus().then(() => setAuthed(true)).catch(() => setAuthed(false));
   }, []);
 
-  if (authed === null || state === null)
-    return <div className="grid place-items-center h-full text-muted">Loading…</div>;
-  if (state.needsSetup && !authed)
-    return <SetupWizard onDone={() => { setState({ needsSetup: false, authEnabled: true }); setAuthed(true); }} />;
-  if (state.authEnabled && !authed) return <Login onLogin={() => setAuthed(true)} />;
+  const ready = authed !== null && state !== null;
+  let content: React.ReactNode = null;
+  if (ready) {
+    if (state.needsSetup && !authed) {
+      content = <SetupWizard onDone={() => { setState({ needsSetup: false, authEnabled: true }); setAuthed(true); }} />;
+    } else if (state.authEnabled && !authed) {
+      content = <Login onLogin={() => setAuthed(true)} />;
+    } else {
+      content = (
+        <Routes>
+          <Route element={<Layout onLogout={() => setAuthed(false)} />}>
+            <Route index element={<Navigate to="/channels" replace />} />
+            <Route path="channels" element={<Channels />} />
+            <Route path="guide" element={<GuidePage />} />
+            <Route path="watch/:id" element={<WatchPage />} />
+            <Route path="account" element={<Account />} />
+            <Route path="*" element={<Navigate to="/channels" replace />} />
+          </Route>
+        </Routes>
+      );
+    }
+  }
 
   return (
-    <Routes>
-      <Route element={<Layout onLogout={() => setAuthed(false)} />}>
-        <Route index element={<Navigate to="/channels" replace />} />
-        <Route path="channels" element={<Channels />} />
-        <Route path="guide" element={<GuidePage />} />
-        <Route path="watch/:id" element={<WatchPage />} />
-        <Route path="account" element={<Account />} />
-        <Route path="*" element={<Navigate to="/channels" replace />} />
-      </Route>
-    </Routes>
+    <>
+      {content}
+      {showSplash && <SplashScreen ready={ready} onDone={handleSplashDone} />}
+    </>
   );
 }
 
@@ -228,19 +242,33 @@ function Channels() {
   }, []);
 
   const toggleFav = async (id: string) => {
-    const next = new Set(favs); next.has(id) ? next.delete(id) : next.add(id); setFavs(next);
-    try { await api.toggleFavorite(id); } catch { setFavs(favs); }
+    let added = false;
+    setFavs((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) { next.delete(id); added = false; } else { next.add(id); added = true; }
+      return next;
+    });
+    try {
+      await api.toggleFavorite(id);
+    } catch {
+      setFavs((prev) => {
+        const rollback = new Set(prev);
+        if (added) rollback.delete(id); else rollback.add(id);
+        return rollback;
+      });
+    }
   };
   const groups = useMemo(() => [FAV, ...(recent.length ? [RECENT] : []), "All", ...Array.from(new Set((cards ?? []).map((c) => c.group))).sort()], [cards, recent]);
   const languages = useMemo(() => Array.from(new Set((cards ?? []).flatMap(cardLanguages))).sort(), [cards]);
   const filtered = useMemo(() => {
-    const ql = q.toLowerCase();
+    const qTrim = q.trim();
+    const ql = qTrim.toLowerCase();
     const inGroup = group === RECENT
       ? recent.map((id) => (cards ?? []).find((c) => c.id === id)).filter((c): c is Card => !!c)
       : (cards ?? []).filter((c) => group === FAV ? favs.has(c.id) : group === "All" || c.group === group);
     return inGroup
       .filter((c) => langs.size === 0 || cardLanguages(c).some((l) => langs.has(l)))
-      .filter((c) => c.name.toLowerCase().includes(ql) || String(c.channelNumber) === q.trim());
+      .filter((c) => !ql || c.name.toLowerCase().includes(ql) || String(c.channelNumber) === qTrim);
   }, [cards, group, q, favs, langs, recent]);
 
   if (err) return <div className="empty-state">Couldn’t load channels: {err}</div>;

@@ -36,13 +36,14 @@ export function GuidePage() {
   // Reset to the first page whenever the filters change.
   useEffect(() => { setPage(0); }, [group, langs, q]);
 
-  const filtered = useMemo(
-    () => (channels ?? [])
+  const filtered = useMemo(() => {
+    const qTrim = q.trim();
+    const ql = qTrim.toLowerCase();
+    return (channels ?? [])
       .filter((c) => langs.size === 0 || cardLanguages(c).some((l) => langs.has(l)))
       .filter((c) => group === FAV ? favs.has(c.id) : group === "All" ? true : c.group === group)
-      .filter((c) => c.name.toLowerCase().includes(q.toLowerCase())),
-    [channels, group, favs, langs, q]
-  );
+      .filter((c) => !ql || c.name.toLowerCase().includes(ql) || String(c.channelNumber) === qTrim);
+  }, [channels, group, favs, langs, q]);
   // Paginate so we only fetch EPG for the ~15 channels currently on screen.
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const curPage = Math.min(page, pageCount - 1);

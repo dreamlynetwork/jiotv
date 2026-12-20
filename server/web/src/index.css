@@ -322,4 +322,54 @@
   .player-box[data-zoom="fill"] video { object-fit: fill; }
   .player-box[data-zoom="cover"] video { object-fit: cover; }
   .player-box[data-zoom="contain"] video { object-fit: contain; }
+
+  /* Branded startup splash screen (theme-aware dark & light) */
+  .splash-screen {
+    background:
+      radial-gradient(65% 55% at 50% 42%, var(--accent-soft) 0%, transparent 72%),
+      var(--background);
+    opacity: 1;
+    transition: opacity 420ms var(--ease-out), transform 420ms var(--ease-out);
+  }
+  .splash-screen.splash-exit {
+    opacity: 0;
+    transform: scale(1.02);
+    pointer-events: none;
+  }
+  .splash-logo {
+    animation: splash-rise 680ms var(--ease-out) both;
+  }
+  .splash-title {
+    animation: splash-rise 680ms var(--ease-out) 120ms both;
+  }
+  .splash-progress {
+    height: 3px;
+    border-radius: var(--radius-full);
+    background: var(--surface-2);
+    overflow: hidden;
+    animation: splash-rise 680ms var(--ease-out) 220ms both;
+  }
+  .splash-credit {
+    animation: splash-rise 680ms var(--ease-out) 300ms both;
+  }
+  .splash-progress-fill {
+    height: 100%;
+    width: 45%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, transparent 0%, var(--accent) 50%, var(--accent-strong) 100%);
+    animation: splash-bar 1.25s var(--ease-in-out) infinite;
+  }
+  @keyframes splash-rise {
+    from { opacity: 0; transform: translateY(10px) scale(0.97); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes splash-bar {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(240%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .splash-screen { transition: none; }
+    .splash-logo, .splash-title, .splash-progress, .splash-credit, .splash-progress-fill { animation: none; }
+    .splash-progress-fill { width: 100%; }
+  }
 }

@@ -40,7 +40,7 @@ export function useLangFilter(): [Set<string>, (l: string) => void, () => void] 
   const [langs, setLangs] = useState<Set<string>>(() => {
     try { return new Set(JSON.parse(localStorage.getItem("langs") || "[]")); } catch { return new Set(); }
   });
-  const persist = (s: Set<string>) => { setLangs(new Set(s)); localStorage.setItem("langs", JSON.stringify([...s])); };
+  const persist = (s: Set<string>) => { setLangs(new Set(s)); try { localStorage.setItem("langs", JSON.stringify([...s])); } catch {} };
   return [langs, (l) => { const s = new Set(langs); s.has(l) ? s.delete(l) : s.add(l); persist(s); }, () => persist(new Set())];
 }
 
