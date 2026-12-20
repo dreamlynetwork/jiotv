@@ -12,6 +12,7 @@ import {
   parseLiveTokensJson,
   REXZ_M3U_URL,
   SONY_M3U_URL,
+  TAMIL_LOCAL_PLAYLISTS,
   tokenFits,
   ZEE_M3U_URL,
   type ExtraChannel,
@@ -19,8 +20,8 @@ import {
 
 export { clearKeyToShakaDrm, isTokenExpired, tokenFits, type ExtraChannel };
 
-// v9: fixes Rexz.m3u name normalization (& -> and), missing Zee aliases, and prioritizes non-expired streams over expired zee.m3u tokens.
-const CACHE_FILE_NAME = "extra_channels_cache_v9.json";
+// v10: adds Tamil Local TV M3U playlists (Ashoka Digital TV, Madurai IP TV, Jayam OTT, Joshua OTT, Vinayaga OTT).
+const CACHE_FILE_NAME = "extra_channels_cache_v10.json";
 const COOKIE_CACHE_FILE_NAME = "extra_cookies_cache.json";
 
 // In-memory channel cache
@@ -89,14 +90,24 @@ export async function loadExtraChannels(force = false): Promise<void> {
     };
 
     // 1. Fetch remote playlists in parallel with fallback
-    const [zeeM3uText, rexzM3uText, sonyM3uText] = await Promise.all([
+    const [zeeM3uText, rexzM3uText, sonyM3uText, ...tamilLocalTexts] = await Promise.all([
       fetchText(ZEE_M3U_URL),
       fetchText(REXZ_M3U_URL),
       fetchText(SONY_M3U_URL),
+      ...TAMIL_LOCAL_PLAYLISTS.map((p) => fetchText(p.url)),
     ]);
 
+    const localPayloads = TAMIL_LOCAL_PLAYLISTS.map((p, idx) => ({
+      text: tamilLocalTexts[idx] ?? "",
+      group: p.group,
+      language: p.language,
+    }));
+
     const customTexts = loadCustomPlaylistTexts();
-    extraChannelsMap = buildExtraChannelMap([...customTexts, rexzM3uText, zeeM3uText, sonyM3uText]);
+    extraChannelsMap = buildExtraChannelMap(
+      [...customTexts, rexzM3uText, zeeM3uText, sonyM3uText],
+      localPayloads
+    );
     lastLoadedAt = Date.now();
     invalidateChannelsCache();
 

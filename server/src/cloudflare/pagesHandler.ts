@@ -6,6 +6,7 @@ import {
   parseLiveTokensJson,
   REXZ_M3U_URL,
   SONY_M3U_URL,
+  TAMIL_LOCAL_PLAYLISTS,
   tokenFits,
   ZEE_M3U_URL,
   type Channel,
@@ -248,12 +249,18 @@ async function getExtraMap(force = false): Promise<Map<string, ExtraChannel>> {
         return "";
       }
     };
-    const [zeeText, rexzText, sonyText] = await Promise.all([
+    const [zeeText, rexzText, sonyText, ...tamilLocalTexts] = await Promise.all([
       fetchText(ZEE_M3U_URL),
       fetchText(REXZ_M3U_URL),
       fetchText(SONY_M3U_URL),
+      ...TAMIL_LOCAL_PLAYLISTS.map((p) => fetchText(p.url)),
     ]);
-    const map = buildExtraChannelMap([rexzText, zeeText, sonyText]);
+    const localPayloads = TAMIL_LOCAL_PLAYLISTS.map((p, idx) => ({
+      text: tamilLocalTexts[idx] ?? "",
+      group: p.group,
+      language: p.language,
+    }));
+    const map = buildExtraChannelMap([rexzText, zeeText, sonyText], localPayloads);
     await refreshLiveTokens(map);
     cachedMap = map;
     cachedAt = Date.now();

@@ -73,7 +73,9 @@ test("extra channels initialization and lookup", async () => {
   const tamilCount = channels.filter((c) => c.language === "Tamil").length;
   assert.ok(tamilCount >= 56, `Expected at least 56 Tamil channels, got ${tamilCount}`);
 
-  for (const ch of channels.filter((c) => c.language === "Malayalam" || c.language === "Telugu" || c.language === "Tamil")) {
+  for (const ch of channels.filter(
+    (c) => c.channelNumber < 20000 && (c.language === "Malayalam" || c.language === "Telugu" || c.language === "Tamil")
+  )) {
     assert.ok(ch.logoUrl.startsWith("https://"), `${ch.name} should have an HTTPS logoUrl`);
   }
 
@@ -189,4 +191,52 @@ test("isTokenExpired logic", () => {
   assert.equal(isTokenExpired(freshUrl), false);
 
   assert.equal(isTokenExpired("https://example.com/plain.m3u8"), false);
+});
+
+test("Tamil Local TV playlists map into isolated 20001+ Tamil channels grouped by provider and pass safe upstream checks", async () => {
+  const { buildExtraChannelMap, TAMIL_LOCAL_PLAYLISTS } = await import("../src/jio/extraCatalog");
+  const { isJioUpstream, isJioHost } = await import("../src/proxy/manifestUtils");
+
+  assert.deepEqual(
+    TAMIL_LOCAL_PLAYLISTS.map((p) => p.group),
+    ["Ashoka Digital TV", "Madurai IP TV", "Jayam OTT", "Joshua OTT", "Vinayaga OTT"]
+  );
+
+  const vinayagaSample = `#EXTM3U
+#EXTINF:-1 tvg-id="1" tvg-name="Info",Info
+http://112.133.198.71:1935/srivinayagatv/hd/playlist.m3u8
+#EXTINF:-1 tvg-id="2" tvg-name="SRI VINAYAGA TV",SRI VINAYAGA TV
+http://112.133.198.71:1935/srivinayagatv/hd/playlist.m3u8
+#EXTINF:-1 tvg-id="3" tvg-name="SRI VINAYAGA MUSIC",SRI VINAYAGA MUSIC
+http://112.133.198.71:1935/srivinayagatv/music/playlist.m3u8`;
+
+  const jayamSample = `#EXTM3U
+#EXTINF:-1 tvg-id="1" tvg-name="ஜெயம் டி.வி",ஜெயம் டி.வி
+https://jayamtv-ott.tamilstream.in/live/index.m3u8`;
+
+  const map = buildExtraChannelMap([], [
+    { text: vinayagaSample, group: "Vinayaga OTT", language: "Tamil" },
+    { text: jayamSample, group: "Jayam OTT", language: "Tamil" },
+  ]);
+
+  const v1 = map.get("20001");
+  const v2 = map.get("20002");
+  const j1 = map.get("20003");
+  assert.equal(v1?.name, "SRI VINAYAGA TV");
+  assert.equal(v1?.group, "Vinayaga OTT");
+  assert.equal(v1?.language, "Tamil");
+  assert.equal(v2?.name, "SRI VINAYAGA MUSIC");
+  assert.equal(j1?.name, "ஜெயம் டி.வி");
+  assert.equal(j1?.group, "Jayam OTT");
+  assert.equal(j1?.language, "Tamil");
+
+  assert.equal(isJioUpstream("http://112.133.198.71:1935/srivinayagatv/hd/playlist.m3u8"), true);
+  assert.equal(isJioUpstream("https://jayamtv-ott.tamilstream.in/live/index.m3u8"), true);
+  assert.equal(isJioUpstream("https://srv-i.maduraiiptv.in/live/righttv-hd/index.m3u8"), true);
+  assert.equal(isJioUpstream("https://livetv.ashokadigital.net/live/index.m3u8"), true);
+  assert.equal(isJioUpstream("https://stream.onecloudlive.in/test/index.m3u8"), true);
+  assert.equal(isJioUpstream("http://127.0.0.1/internal.m3u8"), false);
+  assert.equal(isJioUpstream("http://169.254.169.254/latest/meta-data"), false);
+  assert.equal(isJioUpstream("https://untrusted-example.invalid/live.m3u8"), false);
+  assert.equal(isJioHost("https://jayamtv-ott.tamilstream.in/live/index.m3u8"), false);
 });

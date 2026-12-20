@@ -62,8 +62,48 @@ export const REXZ_M3U_URL = "https://raw.githubusercontent.com/maybetv/Jo/refs/h
 export const SONY_M3U_URL = "https://vk-playlist.pages.dev/sony.m3u";
 export const LIVE_COOKIE_URL = "https://allinonereborn2.online/jtv-fetch/jstarcookie/cookie.json";
 
-// v9: fixes Rexz.m3u name normalization (& -> and), missing Zee aliases, and prioritizes non-expired streams over expired zee.m3u tokens.
-const CACHE_FILE_NAME = "extra_channels_cache_v9.json";
+export interface LocalPlaylistSource {
+  key: string;
+  group: string;
+  language: string;
+  url: string;
+}
+
+export const TAMIL_LOCAL_PLAYLISTS: readonly LocalPlaylistSource[] = [
+  {
+    key: "ashokadigital",
+    group: "Ashoka Digital TV",
+    language: "Tamil",
+    url: "https://raw.githubusercontent.com/amazeyourself/m3u/refs/heads/main/ashokadigital.m3u",
+  },
+  {
+    key: "maduraiiptv",
+    group: "Madurai IP TV",
+    language: "Tamil",
+    url: "https://raw.githubusercontent.com/amazeyourself/m3u/refs/heads/main/maduraiiptv.m3u",
+  },
+  {
+    key: "jayamott",
+    group: "Jayam OTT",
+    language: "Tamil",
+    url: "https://raw.githubusercontent.com/amazeyourself/m3u/refs/heads/main/jayamott.m3u",
+  },
+  {
+    key: "joshuaott",
+    group: "Joshua OTT",
+    language: "Tamil",
+    url: "https://raw.githubusercontent.com/amazeyourself/m3u/refs/heads/main/joshuaott.m3u",
+  },
+  {
+    key: "vinayagaott",
+    group: "Vinayaga OTT",
+    language: "Tamil",
+    url: "https://raw.githubusercontent.com/amazeyourself/m3u/refs/heads/main/vinayagaott.m3u",
+  },
+];
+
+// v10: adds Tamil Local TV M3U playlists (Ashoka Digital TV, Madurai IP TV, Jayam OTT, Joshua OTT, Vinayaga OTT).
+const CACHE_FILE_NAME = "extra_channels_cache_v10.json";
 const COOKIE_CACHE_FILE_NAME = "extra_cookies_cache.json";
 
 const CHANNEL_METADATA: Record<string, ChannelMeta> = {
@@ -991,13 +1031,26 @@ function isJioStreamHost(raw: string): boolean {
   }
 }
 
-export function parseM3u(content: string, fallbackState = { nextId: 9000 }): ExtraChannel[] {
+export interface ParseM3uOptions {
+  /** Treat entries as standalone local OTT channels (never remap to JioTV IDs, force Tamil/provider group, dedupe exact stream URLs). */
+  localPlaylist?: boolean;
+  defaultGroup?: string;
+  forceGroup?: string;
+  defaultLanguage?: string;
+}
+
+export function parseM3u(
+  content: string,
+  fallbackState = { nextId: 9000 },
+  opts?: ParseM3uOptions
+): ExtraChannel[] {
   const lines = content.split(/\r?\n/);
   const out: ExtraChannel[] = [];
+  const localByUrl = opts?.localPlaylist ? new Map<string, number>() : null;
   let name = "";
   let logoUrl = "";
   let group = "";
-  let language = "Hindi";
+  let language = opts?.defaultLanguage ?? "Hindi";
   let licenseKey = "";
   let userAgent: string | null = null;
   let referer: string | null = null;
@@ -1010,14 +1063,14 @@ export function parseM3u(content: string, fallbackState = { nextId: 9000 }): Ext
     if (!rawLine) continue;
 
     if (rawLine.startsWith("#EXTINF:")) {
-      name = parseM3uTag(rawLine, "tvg-name");
+      name = parseM3uTag(rawLine, "tvg-name").trim();
       if (!name) {
         const commaIdx = rawLine.lastIndexOf(",");
         if (commaIdx !== -1) name = rawLine.substring(commaIdx + 1).trim();
       }
       logoUrl = parseM3uTag(rawLine, "tvg-logo");
       group = parseM3uTag(rawLine, "group-title");
-      language = parseM3uTag(rawLine, "tvg-language") || "Hindi";
+      language = parseM3uTag(rawLine, "tvg-language") || opts?.defaultLanguage || "Hindi";
     } else if (rawLine.startsWith("#KODIPROP:inputstream.adaptive.manifest_type=")) {
       const type = rawLine.substring(rawLine.indexOf("=") + 1).trim();
       isMpd = type.toLowerCase() === "mpd";
@@ -1044,43 +1097,80 @@ export function parseM3u(content: string, fallbackState = { nextId: 9000 }): Ext
         isMpd = true;
       }
 
-      const norm = normalizeNameKey(name);
-      const meta = CHANNEL_METADATA[norm];
-      const channelNumber = meta?.channelId ?? fallbackState.nextId++;
-      const finalName = (meta?.cleanName ?? name) || `Stream ${channelNumber}`;
-      const finalGroup = meta?.group ?? (group || "Other");
-      const finalLanguage = meta?.language ?? (language || "Hindi");
-      const rawLogo = meta?.logoUrl ?? logoUrl;
-      const finalLogo = /^https?:\/\//i.test(rawLogo.trim()) ? rawLogo.trim() : "";
-      const finalStb = meta?.stbNumber;
+      if (opts?.localPlaylist) {
+        const rawLogo = logoUrl;
+        const finalLogo = /^https?:\/\//i.test(rawLogo.trim()) ? rawLogo.trim() : "";
+        const finalGroup = opts.forceGroup ?? (group || opts.defaultGroup || "Tamil Local TV");
+        const finalLanguage = opts.defaultLanguage || language || "Tamil";
+        const cleanName = name || `Stream ${fallbackState.nextId}`;
+        const existingIdx = localByUrl?.get(streamUrl);
+        if (existingIdx !== undefined) {
+          const prev = out[existingIdx];
+          if (/^info(\s+tv)?$/i.test(prev.name.trim()) && !/^info(\s+tv)?$/i.test(cleanName)) {
+            out[existingIdx] = {
+              ...prev,
+              name: cleanName,
+              logoUrl: finalLogo || prev.logoUrl,
+            };
+          }
+        } else {
+          const channelNumber = fallbackState.nextId++;
+          localByUrl?.set(streamUrl, out.length);
+          out.push({
+            id: String(channelNumber),
+            name: cleanName,
+            logoUrl: finalLogo,
+            group: finalGroup,
+            channelNumber,
+            streamUrl,
+            cookie,
+            userAgent: userAgent ?? DEFAULT_BROWSER_UA,
+            referer: referer ?? "",
+            origin: origin ?? "",
+            licenseKey: "",
+            isMpd,
+            language: finalLanguage,
+          });
+        }
+      } else {
+        const norm = normalizeNameKey(name);
+        const meta = CHANNEL_METADATA[norm];
+        const channelNumber = meta?.channelId ?? fallbackState.nextId++;
+        const finalName = (meta?.cleanName ?? name) || `Stream ${channelNumber}`;
+        const finalGroup = meta?.group ?? (group || opts?.defaultGroup || "Other");
+        const finalLanguage = meta?.language ?? (language || opts?.defaultLanguage || "Hindi");
+        const rawLogo = meta?.logoUrl ?? logoUrl;
+        const finalLogo = /^https?:\/\//i.test(rawLogo.trim()) ? rawLogo.trim() : "";
+        const finalStb = meta?.stbNumber;
 
-      const jioStream = isJioStreamHost(streamUrl);
-      const finalUserAgent = userAgent ?? (jioStream ? "@shoebbro" : DEFAULT_BROWSER_UA);
-      const finalReferer = referer ?? (jioStream ? "https://www.jiotv.com/" : "");
-      const finalOrigin = origin ?? (jioStream ? "https://www.jiotv.com" : "");
+        const jioStream = isJioStreamHost(streamUrl);
+        const finalUserAgent = userAgent ?? (jioStream ? "@shoebbro" : DEFAULT_BROWSER_UA);
+        const finalReferer = referer ?? (jioStream ? "https://www.jiotv.com/" : "");
+        const finalOrigin = origin ?? (jioStream ? "https://www.jiotv.com" : "");
 
-      out.push({
-        id: String(channelNumber),
-        name: finalName,
-        logoUrl: finalLogo,
-        group: finalGroup,
-        channelNumber,
-        streamUrl,
-        cookie,
-        userAgent: finalUserAgent,
-        referer: finalReferer,
-        origin: finalOrigin,
-        licenseKey,
-        isMpd,
-        language: finalLanguage,
-        stbNumber: finalStb,
-      });
+        out.push({
+          id: String(channelNumber),
+          name: finalName,
+          logoUrl: finalLogo,
+          group: finalGroup,
+          channelNumber,
+          streamUrl,
+          cookie,
+          userAgent: finalUserAgent,
+          referer: finalReferer,
+          origin: finalOrigin,
+          licenseKey,
+          isMpd,
+          language: finalLanguage,
+          stbNumber: finalStb,
+        });
+      }
 
       // reset
       name = "";
       logoUrl = "";
       group = "";
-      language = "Hindi";
+      language = opts?.defaultLanguage ?? "Hindi";
       licenseKey = "";
       userAgent = null;
       referer = null;
@@ -1160,8 +1250,18 @@ export function parseLiveTokensJson(rawJson: string): Map<string, { streamUrl: s
   return out;
 }
 
-export function buildExtraChannelMap(remotePlaylists: string[] = []): Map<string, ExtraChannel> {
+export interface LocalPlaylistPayload {
+  text: string;
+  group: string;
+  language: string;
+}
+
+export function buildExtraChannelMap(
+  remotePlaylists: string[] = [],
+  localPlaylists: LocalPlaylistPayload[] = []
+): Map<string, ExtraChannel> {
   const fallbackState = { nextId: 9000 };
+  const localFallbackState = { nextId: 20001 };
   const channels: ExtraChannel[] = [];
   for (const text of remotePlaylists) {
     if (text) channels.push(...parseM3u(text, fallbackState));
@@ -1170,6 +1270,17 @@ export function buildExtraChannelMap(remotePlaylists: string[] = []): Map<string
   channels.push(...parseM3u(EMBEDDED_SPORTS_M3U, fallbackState));
   channels.push(...parseM3u(EMBEDDED_SONY_M3U, fallbackState));
   channels.push(...parseM3u(EMBEDDED_REGIONAL_M3U, fallbackState));
+
+  for (const lp of localPlaylists) {
+    if (!lp.text) continue;
+    channels.push(
+      ...parseM3u(lp.text, localFallbackState, {
+        localPlaylist: true,
+        forceGroup: lp.group,
+        defaultLanguage: lp.language,
+      })
+    );
+  }
 
   const map = new Map<string, ExtraChannel>();
   for (const ch of channels) {

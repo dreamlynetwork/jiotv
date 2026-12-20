@@ -1,3 +1,5 @@
+import { assertSafeExternalUrl } from "../util/safeUrl";
+
 /** Lower-cased hostname of an http(s) URL, or "" for anything else. */
 function httpHost(raw: string): string {
   try {
@@ -19,46 +21,176 @@ export function isCloudFrontGeoBlock(status: number, body: string): boolean {
   return status === 403 && /block access from your country/i.test(body);
 }
 
+const EXTRA_UPSTREAM_DOMAINS = [
+  "workers.dev",
+  "pages.dev",
+  "cloudfront.net",
+  "allinonereborn2.online",
+  "ektv.in",
+  "pishow.tv",
+  "ottlive.co.in",
+  "smartplaytv.in",
+  "akamaized.net",
+  "yuppcdn.net",
+  "vgcdn.net",
+  "tangotv.in",
+  "planetcast.in",
+  "5centscdn.com",
+  "wmncdn.net",
+  "anandmedia.net",
+  "logichost.in",
+  "wayanadvision.in",
+  "streamhoster.com",
+  "skystream.in",
+  "mediavisionlive.in",
+  "githubusercontent.com",
+  "rajtv.tv",
+  "massstream.net",
+  "galaxyott.live",
+  "villagetv.net",
+  "live.cmr24.fm",
+  "livebox.co.in",
+  "mslivestream.net",
+  "circle7stream.com",
+  // Tamil local TV / OTT public stream domains (Ashoka Digital TV, Madurai IP TV, Jayam OTT, Joshua OTT, Vinayaga OTT)
+  "7starcloud.com",
+  "aalayamagimai.in",
+  "adhisayamtv.org",
+  "amagi.tv",
+  "amazonaws.com",
+  "amigofx.com",
+  "apcloud.in",
+  "app.ashoapp",
+  "applelive.in",
+  "applemedianetwork.com",
+  "apserver.in",
+  "arputharyesutv.com",
+  "ashokadigital.net",
+  "blessingtv.tv",
+  "bmlive.net",
+  "bozztv.com",
+  "brightmeltech.in",
+  "castmaxcloud.com",
+  "christianworldmedia.com",
+  "cloudlive24.com",
+  "cloudstream4k.com",
+  "cloudvu.in",
+  "d6-pro.com",
+  "dainikayodhyatimes.com",
+  "dets.fun",
+  "dureshtech.com",
+  "e2is.in",
+  "ebs.co.kr",
+  "emisoras.tv",
+  "getpublica.com",
+  "gpcdn.net",
+  "indiamatrix.in",
+  "inet.moe",
+  "ipcloud.live",
+  "iplive.xyz",
+  "iptelevishion.com",
+  "jaytelfibernet.com",
+  "ktismaservers.in",
+  "lanevservices.in",
+  "live-stream.in",
+  "liveserv.in",
+  "livestreamtv.ca",
+  "maduraiiptv.in",
+  "mathatv.in",
+  "media9news.com",
+  "mintv.in",
+  "mux.dev",
+  "mydictionary.in",
+  "mystreams.in",
+  "nellaiiptv.com",
+  "news21.cloud",
+  "newsliveindia.com",
+  "newsmpd.com",
+  "nijamtv.org",
+  "notvstream.in",
+  "nstv.co.in",
+  "olidigital.in",
+  "onecloudlive.in",
+  "pbskids.org",
+  "phoenixcreations.online",
+  "playit.plus",
+  "primestream.in",
+  "publictvtelugu.co.in",
+  "radioca.st",
+  "rcserver.in",
+  "reshyatv.in",
+  "ridsys.in",
+  "rojatv.cloud",
+  "royalstarindia.co.in",
+  "rtmphub.in",
+  "sanplayout.xyz",
+  "sharsolution.in",
+  "shashwatha.com",
+  "shivaganeshtelicom.in",
+  "singamcloud.in",
+  "skygo.mn",
+  "sofast.tv",
+  "srvif.com",
+  "sscloud7.com",
+  "sscloud7.in",
+  "streambox24.in",
+  "streambridge.link",
+  "streamezy.in",
+  "streamlock.net",
+  "streamwell.in",
+  "tamilstream.in",
+  "tamilstreams.com",
+  "thendraltv.in",
+  "thewebworld.in",
+  "toponlinetv.com",
+  "tulix.tv",
+  "vaanivisuals.in",
+  "vantagetv.co.uk",
+  "vdopanel.com",
+  "vercel.app",
+  "vezhamugam.com",
+  "vvsolutions-server11.in",
+  "vvsolutions-server12.in",
+  "vvsolutions-server14.in",
+  "vvsolutions-server15.in",
+  "vvsolutions.in",
+  "wiseplayout.com",
+  "wmsdigital.in",
+  "wurl.tv",
+  "zillarbarta.com",
+];
+
+const EXTRA_PUBLIC_STREAM_IPS = new Set([
+  "103.110.236.141",
+  "103.161.31.77",
+  "103.186.231.25",
+  "103.87.105.51",
+  "112.133.198.71",
+  "117.247.192.123",
+  "120.138.14.16",
+  "122.165.249.163",
+  "147.93.29.33",
+  "198.144.149.206",
+  "217.216.79.247",
+  "27.124.71.27",
+]);
+
 /**
  * Hosts the proxy may fetch at all: Jio, plus the third-party CDNs extra (non-Jio) channels stream
  * from. Without this, `/seg?u=https://anything` would reach the LAN / cloud metadata and stream the
  * answer back. Third-party hosts only ever get an extra channel's own headers.
  */
 export function isJioUpstream(raw: string): boolean {
-  const h = httpHost(raw);
-  return (
-    isJioHost(raw) ||
-    h.endsWith(".workers.dev") ||
-    h.endsWith(".pages.dev") ||
-    h.endsWith(".cloudfront.net") ||
-    h.endsWith(".allinonereborn2.online") ||
-    h === "fta.ektv.in" ||
-    h === "cdn.pishow.tv" ||
-    h === "ottlive.co.in" || h.endsWith(".ottlive.co.in") ||
-    h === "mumbai-edge.smartplaytv.in" ||
-    h.endsWith(".akamaized.net") ||
-    h.endsWith(".yuppcdn.net") ||
-    h.endsWith(".vgcdn.net") ||
-    h.endsWith(".tangotv.in") ||
-    h.endsWith(".planetcast.in") ||
-    h.endsWith(".5centscdn.com") ||
-    h.endsWith(".wmncdn.net") ||
-    h.endsWith(".anandmedia.net") ||
-    h.endsWith(".logichost.in") ||
-    h === "online.wayanadvision.in" ||
-    h.endsWith(".streamhoster.com") ||
-    h === "live.skystream.in" ||
-    h === "iptv.mediavisionlive.in" ||
-    h === "githubusercontent.com" || h.endsWith(".githubusercontent.com") ||
-    h.endsWith(".rajtv.tv") ||
-    h.endsWith(".massstream.net") ||
-    h.endsWith(".galaxyott.live") ||
-    h.endsWith(".villagetv.net") ||
-    h === "live.cmr24.fm" ||
-    h.endsWith(".livebox.co.in") ||
-    h.endsWith(".mslivestream.net") ||
-    h.endsWith(".circle7stream.com")
-  );
+  if (isJioHost(raw)) return true;
+  let u: URL;
+  try {
+    u = assertSafeExternalUrl(raw);
+  } catch {
+    return false;
+  }
+  const h = u.hostname.toLowerCase();
+  if (EXTRA_PUBLIC_STREAM_IPS.has(h)) return true;
+  return EXTRA_UPSTREAM_DOMAINS.some((d) => h === d || h.endsWith(`.${d}`));
 }
 
 /**
